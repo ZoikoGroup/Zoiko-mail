@@ -129,10 +129,10 @@ async function openMail(page: Page): Promise<Calls> {
     }
   );
 
-  await page.goto("/login/member");
-  await page.getByPlaceholder("john@example.com").fill(ME);
-  await page.getByPlaceholder("Enter your password").fill("Password123!");
-  await page.getByRole("button", { name: "Sign In to Member Workspace" }).click();
+  await page.goto("/login");
+  await page.getByLabel("Email address").fill(ME);
+  await page.getByLabel("Password", { exact: true }).fill("Password123!");
+  await page.getByRole("button", { name: "Log In", exact: true }).click();
   await expect(page).toHaveURL(/\/mail$/, { timeout: 60_000 });
   await page.getByText("Leave approval").first().click();
   await expect(page.getByRole("button", { name: "Reply", exact: true }).or(page.getByTitle("Reply", { exact: true })).first()).toBeVisible({ timeout: 60_000 });

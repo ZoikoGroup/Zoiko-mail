@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import Image from "next/image";
+import { BrandLogo } from "@/components/brand/BrandLogo";
 import { Eye, EyeOff, Loader2, AlertCircle } from "lucide-react";
 import { useLogin } from "@/lib/auth-hooks";
 import type { AuthResponse } from "@/lib/auth-api";
@@ -35,24 +35,9 @@ export default function StaffLoginPage() {
     <div className="flex min-h-screen items-center justify-center bg-[var(--ground)] px-4 py-12">
       <div className="w-full max-w-md">
         <div className="flex justify-center mb-8">
-          <Link href="/" aria-label="Zoiko Mail Home">
-            <Image
-              src="/zoiko-wordmark.png"
-              alt="Zoiko Mail"
-              width={185}
-              height={24}
-              priority
-              className="h-6 w-auto dark:hidden"
-            />
-            <Image
-              src="/zoiko-wordmark-dark.png"
-              alt=""
-              aria-hidden
-              width={185}
-              height={24}
-              priority
-              className="hidden h-6 w-auto dark:block"
-            />
+          <Link href="/" aria-label="Zoiko Mail Home" className="rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1a68d4]/40">
+            {/* The original logo in both themes; see BrandLogo. */}
+            <BrandLogo size="h-6" className="text-sm" priority />
           </Link>
         </div>
 
@@ -142,8 +127,12 @@ export default function StaffLoginPage() {
 
         <p className="mt-6 text-center text-sm text-[var(--ink3)]">
           Not a staff member?{" "}
+          <Link href="/login/admin" className="text-[var(--accent)] hover:underline">
+            Owner or admin sign-in
+          </Link>
+          {" · "}
           <Link href="/login" className="text-[var(--accent)] hover:underline">
-            Sign in to your workspace
+            Member sign-in
           </Link>
         </p>
 

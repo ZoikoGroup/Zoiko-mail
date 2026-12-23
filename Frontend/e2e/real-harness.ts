@@ -81,10 +81,10 @@ export async function signIn(
   const context = await browser.newContext();
   await setup?.(context);
   const page = await context.newPage();
-  await page.goto("/login/member");
-  await page.getByPlaceholder("john@example.com").fill(address);
-  await page.getByPlaceholder("Enter your password").fill(password);
-  await page.getByRole("button", { name: "Sign In to Member Workspace" }).click();
+  await page.goto("/login");
+  await page.getByLabel("Email address").fill(address);
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "Log In", exact: true }).click();
   // Generous: a cold dev server under load has taken over a minute to land.
   await expect(page).toHaveURL(/\/mail$/, { timeout: 120_000 });
   return { context, page };
@@ -135,7 +135,7 @@ export async function answerMfa(page: Page, secret: string) {
 }
 
 /**
- * Signs a staff account in through /login and its second factor, landing in
+ * Signs a staff account in through /login/admin and its second factor, landing in
  * the workspace its role opens (/owner, /admin or /support). The Owner also
  * administers a second workspace, so it passes the workspace picker and
  * chooses the one it owns.
@@ -151,10 +151,11 @@ export async function signInStaff(
   const context = await browser.newContext();
   await setup?.(context);
   const page = await context.newPage();
-  await page.goto("/login");
-  await page.getByPlaceholder("john@example.com").fill(account.email);
+  // The console sign-in: /login opens the Member workspace only.
+  await page.goto("/login/admin");
+  await page.getByPlaceholder("name@company.com").fill(account.email);
   await page.getByPlaceholder("Enter your password").fill(fixture.password);
-  await page.getByRole("button", { name: "Sign In", exact: true }).click();
+  await page.getByRole("button", { name: "Log In", exact: true }).click();
   await expect(page).toHaveURL(/\/(verify-mfa|select-workspace)/, { timeout: 120_000 });
   if (page.url().includes("/select-workspace")) {
     // On a busy dev server the picker can draw before its buttons respond,

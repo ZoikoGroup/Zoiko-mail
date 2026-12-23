@@ -7,6 +7,7 @@ import { useSearchParams } from "next/navigation";
 
 import { useJoinWorkspace } from "@/lib/auth-hooks";
 import { BrandLoader } from "@/components/ui/BrandLoader";
+import { MEMBER_SIGN_IN_PATH, signInPath } from "@/lib/member-sign-in";
 
 // Copy for each state we handle. Add more entries here later without
 // creating new files or routes.
@@ -105,6 +106,10 @@ function AuthStatusInner() {
   const invitations = params.get("invitations") ?? "";
 
   const inviteStash = useInvitationStash();
+  // The sign-in page this flow started on, read after mount: it comes from
+  // sessionStorage, which the server render cannot see.
+  const [signInHref, setSignInHref] = useState(MEMBER_SIGN_IN_PATH);
+  useEffect(() => setSignInHref(signInPath()), []);
   const [acceptingId, setAcceptingId] = useState<string | null>(null);
   const [acceptError, setAcceptError] = useState<string | null>(null);
 
@@ -163,7 +168,7 @@ function AuthStatusInner() {
           We couldn&apos;t determine your account status. Please sign in again.
         </p>
         <Link
-          href="/login"
+          href={signInHref}
           className="mt-6 inline-block rounded-lg bg-teal-600 px-4 py-2 text-sm font-medium text-white hover:bg-teal-700"
         >
           Back to sign in
@@ -266,7 +271,7 @@ function AuthStatusInner() {
           </a>
         )}
         <Link
-          href="/login"
+          href={signInHref}
           className="inline-block rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-center text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
         >
           Back to sign in

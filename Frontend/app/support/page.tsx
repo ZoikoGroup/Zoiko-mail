@@ -9,6 +9,7 @@ import { useMe } from "@/lib/auth-hooks";
 import { getPlatformToken } from "@/lib/auth-storage";
 import { resolveWorkspaceHref } from "@/lib/workspace";
 import { BrandLoader } from "@/components/ui/BrandLoader";
+import { CONSOLE_SIGN_IN_PATH } from "@/lib/member-sign-in";
 
 // Both consoles are large component trees; loading each one lazily keeps the
 // staff console's chunk out of a tenant member's session (and vice versa) and
@@ -64,7 +65,7 @@ export default function SupportPage() {
   })();
 
   useEffect(() => {
-    if (session === "anon") router.replace("/login");
+    if (session === "anon") router.replace(CONSOLE_SIGN_IN_PATH);
   }, [session, router]);
 
   if (session === "staff") return <PlatformConsole />;

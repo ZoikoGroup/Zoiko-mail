@@ -4,11 +4,12 @@ import { useEffect, useState } from "react";
 
 import { Modal } from "@/components/ui/Modal";
 import type { MailboxDto } from "@/lib/admin-api";
+import { MEMBER_SIGN_IN_PATH } from "@/lib/member-sign-in";
 
 /**
  * The Member sign-in link, to copy and send along with a mailbox address.
  *
- * One plain /login/member for everyone: it carries nothing about the mailbox,
+ * One plain /login (the Member sign-in) for everyone: it carries nothing about the mailbox,
  * so it can be shared freely and never needs replacing. The owner types the
  * mailbox address, which opens that mailbox's workspace; the password is
  * still required.
@@ -23,7 +24,7 @@ export function MemberLoginLinkDialog({
   // The admin console and the Member login are served by the same app.
   const [url, setUrl] = useState("");
   useEffect(() => {
-    setUrl(`${window.location.origin}/login/member`);
+    setUrl(`${window.location.origin}${MEMBER_SIGN_IN_PATH}`);
   }, []);
 
   const [copied, setCopied] = useState(false);

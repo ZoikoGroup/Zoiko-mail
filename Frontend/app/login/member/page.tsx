@@ -1,23 +1,10 @@
-"use client";
-
-import { useEffect } from "react";
-
-import { AuthContainer, AuthLayout, MemberLoginForm } from "@/components/auth";
+import { redirect } from "next/navigation";
 
 /**
- * The Member-only sign-in, reached from "Login as Member/User" on /login.
- * Email and password only, so Google's sign-in client is not loaded here.
+ * The former Member-only sign-in. /login is the Member sign-in now, so links
+ * already handed out (bookmarks, invitation emails) redirect there on the
+ * server.
  */
-export default function MemberLoginPage() {
-  useEffect(() => {
-    document.title = "Member Sign In | Zoiko Mail";
-  }, []);
-
-  return (
-    <AuthLayout>
-      <AuthContainer>
-        <MemberLoginForm />
-      </AuthContainer>
-    </AuthLayout>
-  );
+export default function RetiredMemberSignInPage(): never {
+  redirect("/login");
 }

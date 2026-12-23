@@ -133,6 +133,7 @@ At a glance:
 | System email (OTP codes, password reset, invitations, security notices) | `SYSTEM_MAIL_ENABLED=true` + `SMTP_*` + `MAIL_PROVIDER_USERNAME/PASSWORD` | Emails are logged, not sent |
 | Gmail / Microsoft 365 connectors (read-only) | Google / Microsoft OAuth app credentials | Connect buttons fail |
 | Google sign-in | `FLAG_GOOGLE_LOGIN_ENABLED=true` + `GOOGLE_CLIENT_ID` | Hidden/refused |
+| Microsoft sign-in | An Entra **single-page application** registration (redirect URI `{frontend}/auth/microsoft/callback`, optional ID-token claim `xms_edov`), then `FLAG_MICROSOFT_LOGIN_ENABLED=true` + `MICROSOFT_SIGNIN_CLIENT_ID` on the API and `NEXT_PUBLIC_MICROSOFT_CLIENT_ID` on the frontend | Button hidden, route refused |
 | Real AI | `AI_PROVIDER=openai` + `OPENAI_API_KEY` | Mock provider |
 | Billing | `STRIPE_*` (test mode) | Billing endpoints fail closed |
 | Stalwart-hosted mailboxes (IMAP access for desktop clients) | A Stalwart v0.16+ server, `STALWART_ENABLED=true`, API key in the secret store | Zoiko itself stores the mail (the current production choice) |
@@ -353,6 +354,8 @@ No file is needed locally — the API base defaults to
 ```bash
 NEXT_PUBLIC_API_URL=https://api.example.com/api/v1   # must end in /api/v1
 NEXT_PUBLIC_GOOGLE_CLIENT_ID=                         # only for Google sign-in
+NEXT_PUBLIC_MICROSOFT_CLIENT_ID=                      # only for Microsoft sign-in (same id as MICROSOFT_SIGNIN_CLIENT_ID)
+NEXT_PUBLIC_MICROSOFT_TENANT=common                   # optional: a tenant id to admit one organisation only
 ```
 
 Open <http://localhost:3000>. Members sign in at `/login/member` (with their
@@ -379,6 +382,8 @@ secrets.**
 | `DATABASE_URL` | — (required) | |
 | `JWT_ACCESS_SECRET` / `JWT_REFRESH_SECRET` | — (required) | ≥32 chars, must differ |
 | `JWT_ACCESS_EXPIRES_IN` / `JWT_REFRESH_EXPIRES_IN` | `12h` / `7d` | |
+| `JWT_REFRESH_REMEMBER_EXPIRES_IN` | `30d` | Session length when "Remember me for 30 days" is ticked at sign-in |
+| `MICROSOFT_SIGNIN_CLIENT_ID` / `MICROSOFT_SIGNIN_ALLOWED_TENANTS` | — | Microsoft sign-in app id; optional comma-separated tenant allow-list. Separate from the connector's `MICROSOFT_CLIENT_ID` |
 | `STEP_UP_EXPIRES_IN` | `5m` | |
 | `BCRYPT_ROUNDS` | `12` | ≥10 outside tests |
 | `APP_URL` | `http://localhost:3000` | Base for invitation / setup links |

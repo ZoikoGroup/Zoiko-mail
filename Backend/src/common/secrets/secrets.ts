@@ -214,7 +214,7 @@ export class GcpSecretManagerStore implements WritableSecretStore {
         // the secret is stored.
         secret: { replication: { automatic: {} } },
       });
-    } catch (error) {
+      } catch (error) {
       const code = (error as { code?: number })?.code;
       if (code !== 6 /* ALREADY_EXISTS */ && code !== 409) throw error;
     }
@@ -242,7 +242,7 @@ export class GcpSecretManagerStore implements WritableSecretStore {
  */
 
 let store: SecretStore = env.SECRET_STORE === "gcp" ? new GcpSecretManagerStore() : new EnvWritableSecretStore();
-
+ 
 /** Test seam and future DI point. */
 export function setSecretStore(next: SecretStore): void {
   store = next;

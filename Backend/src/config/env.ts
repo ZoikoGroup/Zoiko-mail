@@ -36,6 +36,10 @@ export const envSchema = z.object({
   // would just be a second access token (Security §5).
   STEP_UP_EXPIRES_IN: z.string().default("5m"),
   JWT_REFRESH_EXPIRES_IN: z.string().regex(/^\d+[smhd]$/).default("7d"),
+  // The session lifetime when "Remember me for 30 days" is ticked at sign-in.
+  // Unticked sign-ins keep JWT_REFRESH_EXPIRES_IN. The sign-in page promises
+  // 30 days, so change the two together.
+  JWT_REFRESH_REMEMBER_EXPIRES_IN: z.string().regex(/^\d+[smhd]$/).default("30d"),
   APP_URL: z.string().url().default("http://localhost:3000"),
   // Both spellings of the local frontend: the browser treats localhost and
   // 127.0.0.1 as different origins, and a page opened at the one the API did
@@ -240,6 +244,18 @@ export const envSchema = z.object({
   // Public HTTPS URL receiving Graph change notifications + lifecycle events.
   MICROSOFT_NOTIFICATION_URL: z.preprocess(blankAsUndefined, z.string().url().optional()),
   MICROSOFT_NOTIFICATION_CLIENT_STATE: z.string().min(8).default("zoiko-connector-beta"),
+  // "Continue with Microsoft" sign-in. A separate app registration from the
+  // connector above, on purpose: sign-in runs in the browser (an Entra
+  // "Single-page application" registration, PKCE, no secret), while the
+  // connector is a confidential server client. The browser is configured with
+  // the same id as NEXT_PUBLIC_MICROSOFT_CLIENT_ID; ID tokens for any other
+  // audience are refused.
+  FLAG_MICROSOFT_LOGIN_ENABLED: boolFlag("false"),
+  MICROSOFT_SIGNIN_CLIENT_ID: z.preprocess(blankAsUndefined, z.string().min(1).optional()),
+  // Optional: comma-separated Entra tenant ids allowed to sign in. Unset
+  // admits any work, school or personal Microsoft account (subject to the
+  // verified-email rule in microsoft.verifier.ts).
+  MICROSOFT_SIGNIN_ALLOWED_TENANTS: z.preprocess(blankAsUndefined, z.string().min(1).optional()),
   FLAG_AI_EXTRACTION_ENABLED: boolFlag("true"),
   FLAG_AI_DRAFTING_ENABLED: boolFlag("true"),
   // AI extraction pipeline (ZM-BE-007/008/009): provider is configurable.
@@ -380,6 +396,13 @@ export const envSchema = z.object({
       code: "custom",
       path: ["GOOGLE_CLIENT_ID"],
       message: "is required when FLAG_GOOGLE_LOGIN_ENABLED=true",
+    });
+  }
+  if (value.FLAG_MICROSOFT_LOGIN_ENABLED && !value.MICROSOFT_SIGNIN_CLIENT_ID) {
+    context.addIssue({
+      code: "custom",
+      path: ["MICROSOFT_SIGNIN_CLIENT_ID"],
+      message: "is required when FLAG_MICROSOFT_LOGIN_ENABLED=true",
     });
   }
 

@@ -75,9 +75,9 @@ function loadGsi(): Promise<void> {
 }
 
 /** Google's four-colour mark, at the same 20px as the form's other icons. */
-function GoogleMark() {
+function GoogleMark({ className = "h-5 w-5" }: { className?: string }) {
   return (
-    <svg className="h-5 w-5 shrink-0" viewBox="0 0 24 24" aria-hidden focusable="false">
+    <svg className={`${className} shrink-0`} viewBox="0 0 24 24" aria-hidden focusable="false">
       <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.27-4.74 3.27-8.1Z" fill="#4285F4" />
       <path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23Z" fill="#34A853" />
       <path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18A11.96 11.96 0 0 0 1 12c0 1.94.46 3.77 1.18 5.07l3.66-2.84v-.14Z" fill="#FBBC05" />
@@ -91,12 +91,18 @@ interface GoogleSignInButtonProps {
   disabled?: boolean;
   /** "continue_with" on sign-in, "signup_with" on the register screen. */
   label?: string;
+  /**
+   * "row" is the sign-in design's provider row: full width, mark and label
+   * on the left, a chevron on the right. "default" is the centred button.
+   */
+  appearance?: "default" | "row";
 }
 
 export default function GoogleSignInButton({
   onSuccess,
   disabled,
   label = "Continue with Google",
+  appearance = "default",
 }: GoogleSignInButtonProps) {
   const holder = useRef<HTMLDivElement | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -151,18 +157,41 @@ export default function GoogleSignInButton({
     );
   }
 
+  const row = appearance === "row";
+
   return (
-    <div className={`relative h-10 w-full ${disabled ? "pointer-events-none opacity-60" : ""}`} style={{ clipPath: "inset(0)" }}>
+    <div
+      // `group`: hovering or focusing Google's iframe still matches :hover and
+      // :focus-within here, so the painted surface can react to both.
+      className={`group relative w-full ${row ? "h-14 sm:h-[62px]" : "h-10"} ${disabled ? "pointer-events-none opacity-60" : ""}`}
+      style={{ clipPath: "inset(0)" }}
+    >
       {/* What the user sees: the same height, radius, border and type scale as
           the form's own buttons. Non-interactive, so every click falls through
           to Google's control above it. */}
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-0 flex items-center justify-center gap-3 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-700 transition-colors dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-      >
-        <GoogleMark />
-        {label}
-      </div>
+      {row ? (
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-0 flex items-center gap-4 rounded-lg border border-[#d6dce7] bg-white pl-5 pr-5 text-base font-medium text-[#0f1f44] transition-[border-color,background-color,box-shadow] group-hover:border-[#b9c3d4] group-hover:bg-[#f8fafd] group-focus-within:border-[#1a68d4] group-focus-within:shadow-[0_0_0_3px_rgba(26,104,212,0.16)] sm:gap-6 sm:pl-6 sm:text-[17px] dark:border-slate-700 dark:bg-[#0b1530] dark:text-slate-100 dark:group-hover:border-slate-600 dark:group-hover:bg-white/[0.03]"
+        >
+          {/* 24 + 32 + 24: the label starts 80px in, as in the design. */}
+          <span className="flex w-8 justify-center">
+            <GoogleMark className="h-6 w-6 sm:h-[26px] sm:w-[26px]" />
+          </span>
+          {label}
+          <svg className="ml-auto h-4 w-4 text-[#1d2a47] transition-transform group-hover:translate-x-0.5 dark:text-slate-400" viewBox="0 0 16 16" fill="none" aria-hidden>
+            <path d="M6 3.5 10.5 8 6 12.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </div>
+      ) : (
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-0 flex items-center justify-center gap-3 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-700 transition-colors dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+        >
+          <GoogleMark />
+          {label}
+        </div>
+      )}
 
       {/* Google's real button: stretched to the full area so the whole surface
           is clickable, and transparent so ours is what shows. */}

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import Image from "next/image";
+import { BrandLogo } from "@/components/brand/BrandLogo";
 import { X } from "lucide-react";
 
 import { ApiError } from "@/lib/api-client";
@@ -301,21 +301,7 @@ function LetterPreview({
       </div>
 
       <div className="rounded-xl border border-[var(--border)] bg-[var(--s2)] p-5">
-        <Image
-          src="/zoiko-wordmark.png"
-          alt="Zoiko Mail"
-          width={148}
-          height={20}
-          className="mb-5 h-5 w-auto dark:hidden"
-        />
-        <Image
-          src="/zoiko-wordmark-dark.png"
-          alt=""
-          aria-hidden
-          width={148}
-          height={20}
-          className="mb-5 hidden h-5 w-auto dark:block"
-        />
+        <BrandLogo size="h-4" className="mb-5 text-xs" />
 
         <p className="mb-3 text-[14px] font-medium text-[var(--ink)]">
           {letter.greeting}

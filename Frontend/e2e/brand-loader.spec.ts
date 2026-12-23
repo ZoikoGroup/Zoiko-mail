@@ -372,12 +372,12 @@ test("first load: one full-screen loading screen from the session check until th
   await expect(page.getByRole("heading", { name: /Contacts & People Directory/ })).toBeVisible();
 });
 
-test("follows the dark theme: the light wordmark is swapped for the dark one", async ({ page }) => {
+test("keeps the original logo in the dark theme: no recoloured variant", async ({ page }) => {
   const { release } = await stubSession(page, "OWNER", { theme: "dark" });
   await page.goto("/owner");
   const l = loader(page);
-  await expect(l.locator('img[src*="zoiko-wordmark-dark"]')).toBeVisible();
-  await expect(l.locator('img[src*="zoiko-wordmark.png"]')).toBeHidden();
+  await expect(l.locator('img[src*="zoiko-wordmark.png"]')).toBeVisible();
+  await expect(l.locator('img[src*="zoiko-wordmark-dark"]')).toHaveCount(0);
   release();
   await expect(loader(page)).toHaveCount(0, { timeout: 60_000 });
 });

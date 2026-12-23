@@ -107,8 +107,8 @@ test.describe("setting a password from a setup link", () => {
 
       await expect(page.getByRole("heading", { name: "Your password is set" })).toBeVisible();
       expect(seen.claims).toEqual([{ invitationToken: TOKEN, password: PASSWORD }]);
-      // A Member signs in on the Member page.
-      await expect(page).toHaveURL(/\/login\/member$/);
+      // A Member signs in on the Member sign-in, /login.
+      await expect(page).toHaveURL(/\/login$/);
 
       const stored = await page.evaluate(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }));
       expect(stored).not.toContain(TOKEN);
@@ -129,18 +129,20 @@ test.describe("setting a password from a setup link", () => {
     await expect(page.getByLabel("Password", { exact: true })).toHaveCount(0);
   });
 
-  test("a link already used sends them to sign in", async ({ page }) => {
+  test("a link already used sends a Member to the Member sign-in", async ({ page }) => {
     await stub(page, (route) => route.fulfill(json(found({ alreadyAccepted: true }))));
     await page.goto(`/invitation/accept?token=${TOKEN}`);
     await expect(page.getByRole("heading", { name: "This link has already been used" })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/login/member");
-  });
-
-  test("someone invited as Admin is sent to the main sign-in page", async ({ page }) => {
-    await stub(page, (route) => route.fulfill(json(found({ role: "ADMIN", alreadyAccepted: true }))));
-    await page.goto(`/invitation/accept?token=${TOKEN}`);
     await expect(page.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/login");
   });
+
+  for (const role of ["ADMIN", "OWNER"] as const) {
+    test(`someone invited as ${role === "ADMIN" ? "Admin" : "Owner"} is sent to the console sign-in`, async ({ page }) => {
+      await stub(page, (route) => route.fulfill(json(found({ role, alreadyAccepted: true }))));
+      await page.goto(`/invitation/accept?token=${TOKEN}`);
+      await expect(page.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/login/admin");
+    });
+  }
 
   test("a link used in another tab meanwhile is reported as used, not as an error", async ({ page }) => {
     await stub(

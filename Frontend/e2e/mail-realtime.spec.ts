@@ -86,11 +86,11 @@ test("a tab whose browser signs in as someone else follows that account, inbox a
   // first tab must stop showing — and listening as — the sender.
   const { context, page: first } = await signIn(browser, getFixture().sender.address);
   const second = await context.newPage();
-  await second.goto("/login/member");
-  await second.getByPlaceholder("john@example.com").fill(getFixture().recipient.address);
-  await second.getByPlaceholder("Enter your password").fill(getFixture().password);
+  await second.goto("/login");
+  await second.getByLabel("Email address").fill(getFixture().recipient.address);
+  await second.getByLabel("Password", { exact: true }).fill(getFixture().password);
   const followed = streamOpened(first);
-  await second.getByRole("button", { name: "Sign In to Member Workspace" }).click();
+  await second.getByRole("button", { name: "Log In", exact: true }).click();
   await expect(second).toHaveURL(/\/mail$/, { timeout: 60_000 });
   await followed;
 

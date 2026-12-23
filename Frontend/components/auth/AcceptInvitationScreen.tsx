@@ -14,6 +14,7 @@ import {
 import { isLoggedIn } from "@/lib/auth-storage";
 import { ApiError } from "@/lib/api-client";
 import { logout } from "@/lib/auth-api";
+import { signInPath } from "@/lib/member-sign-in";
 import { BrandLoader } from "@/components/ui/BrandLoader";
 
 /**
@@ -159,7 +160,7 @@ function AcceptInvitationInner() {
             await acceptInvitation(token);
             // Sign out so they return with the new membership on their token.
             await logout();
-            window.location.href = found.role === "MEMBER" ? "/login/member" : "/login";
+            window.location.href = signInPath(found.role);
             return;
           } catch {
             // Expired, or belonging to someone else: the sign-in the
@@ -174,9 +175,9 @@ function AcceptInvitationInner() {
       });
   }, [token]);
 
-  // Members sign in on the Member page (/login/member); everyone else, and
-  // anyone whose invitation could not be read, on the main sign-in page.
-  const signInHref = invite?.role === "MEMBER" ? "/login/member" : "/login";
+  // Members sign in on the Member sign-in (/login); Owners, Admins and staff
+  // on the console sign-in (/login/admin). Unknown roles default to /login.
+  const signInHref = signInPath(invite?.role);
 
   useEffect(() => {
     if (phase !== "done") return;

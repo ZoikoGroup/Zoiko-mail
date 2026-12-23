@@ -1,58 +1,75 @@
 "use client";
 
-import { useState, InputHTMLAttributes } from "react";
+import { useId, useState, InputHTMLAttributes } from "react";
 import { FaEye, FaEyeSlash, FaLock } from "react-icons/fa";
+import { Eye, EyeOff } from "lucide-react";
+
+import { inputStyles, type InputAppearance } from "./FormInput";
 
 interface PasswordInputProps
   extends InputHTMLAttributes<HTMLInputElement> {
   label: string;
   error?: string;
+  /** See FormInput. "refined" also drops the leading lock icon. */
+  appearance?: InputAppearance;
 }
 
 export default function PasswordInput({
   label,
   error,
+  appearance = "default",
   className = "",
+  id,
   ...props
 }: PasswordInputProps) {
   const [showPassword, setShowPassword] = useState(false);
+  const autoId = useId();
+  const inputId = id ?? autoId;
+  const errorId = `${inputId}-error`;
+  const styles = inputStyles(appearance, Boolean(error));
+  const refined = appearance === "refined";
 
   return (
-    <div className="space-y-1.5">
-      <label className="block text-sm font-medium text-slate-700 dark:text-slate-300">
+    <div className={styles.wrapper}>
+      <label htmlFor={inputId} className={styles.label}>
         {label}
       </label>
 
-      <div
-        // Focus colour comes from AuthLayout's --auth-focus; teal elsewhere.
-        className={`flex items-center overflow-hidden rounded-xl border bg-white transition-all duration-200
-        ${
-          error
-            ? "border-red-500 focus-within:ring-2 focus-within:ring-red-500"
-            : "border-slate-200 focus-within:border-[color:var(--auth-focus,#14b8a6)] focus-within:ring-1 focus-within:ring-[color:var(--auth-focus,#14b8a6)]"
-        }
-        dark:border-slate-700 dark:bg-slate-900`}
-      >
-        <FaLock className="ml-4 shrink-0 text-slate-500 dark:text-slate-500" />
+      <div className={styles.field}>
+        {!refined && <FaLock className="ml-4 shrink-0 text-slate-500 dark:text-slate-500" />}
 
         <input
           {...props}
+          id={inputId}
           type={showPassword ? "text" : "password"}
-          className={`min-w-0 flex-1 bg-transparent px-3 py-3 focus-visible:outline-none autofill:shadow-[inset_0_0_0_1000px_#fff] dark:autofill:shadow-[inset_0_0_0_1000px_#0f172a] dark:autofill:[-webkit-text-fill-color:#fff] text-sm text-slate-900 outline-none placeholder:text-slate-400 dark:text-white ${className}`}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? errorId : props["aria-describedby"]}
+          className={`${styles.input} ${className}`}
         />
 
         <button
           type="button"
           onClick={() => setShowPassword((prev) => !prev)}
           aria-label={showPassword ? "Hide password" : "Show password"}
-          className="mr-4 text-slate-500 transition hover:text-[color:var(--auth-focus,#0d9488)]"
+          aria-pressed={showPassword}
+          className={
+            refined
+              ? "mr-2 flex h-9 w-9 items-center justify-center rounded-md text-[#1d2a47] transition hover:bg-slate-100 hover:text-[#1a68d4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1a68d4]/40 sm:mr-3 dark:text-slate-300 dark:hover:bg-white/5 dark:hover:text-[#7cb0ff]"
+              : "mr-4 text-slate-500 transition hover:text-[color:var(--auth-focus,#0d9488)]"
+          }
         >
-          {showPassword ? <FaEyeSlash /> : <FaEye />}
+          {refined ? (
+            showPassword ? <EyeOff className="h-5 w-5" strokeWidth={1.8} /> : <Eye className="h-5 w-5" strokeWidth={1.8} />
+          ) : showPassword ? (
+            <FaEyeSlash />
+          ) : (
+            <FaEye />
+          )}
         </button>
       </div>
 
       {error && (
-        <p className="text-sm text-red-500">
+        <p id={errorId} className={styles.error}>
           {error}
         </p>
       )}

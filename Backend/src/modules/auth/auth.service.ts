@@ -10,7 +10,14 @@ import { hashPassword, verifyPassword } from "../../common/utils/password.js";
 import { hashToken } from "../../common/utils/tokenHash.js";
 import { RevokedReason, revokedDeliberately } from "../../common/auth/sessions.js";
 import { sseManager } from "../../common/sse/sse.manager.js";
-import { actingRole, consoleAuthorized, signInWorkspace } from "../../common/utils/workspaceScope.js";
+import {
+  actingRole,
+  consoleAuthorized,
+  consoleWorkspaceAuthorized,
+  memberWorkspaceAuthorized,
+  signInWorkspace,
+  workspaceAccessRemovedMessage,
+} from "../../common/utils/workspaceScope.js";
 import type {
   AccessTokenPayload,
   MfaChallengeTokenPayload,
@@ -18,6 +25,7 @@ import type {
   PlatformTokenPayload,
   RefreshTokenPayload,
   SelectionTokenPayload,
+  SignInIntent,
   StepUpTokenPayload,
   WorkspaceScope,
 } from "../../common/types/jwt.js";
@@ -33,6 +41,7 @@ import { otpService } from "./otp.service.js";
 import type { AuthState, PublicUser, WorkspaceOption } from "./auth.states.js";
 import type { PendingInvitationSummary, VerifyOtpResponse } from "./auth.types.js";
 import { verifyGoogleIdToken } from "./google.verifier.js";
+import { verifyMicrosoftIdToken } from "./microsoft.verifier.js";
 import type {
   LoginInput,
   LogoutInput,
@@ -44,6 +53,7 @@ import type {
   ResetPasswordInput,
   SelectWorkspaceInput,
   GoogleLoginInput,
+  MicrosoftLoginInput,
 } from "./auth.schema.js";
 import {
   AuditEventTypes,
@@ -187,18 +197,65 @@ async function mailboxWorkspacesFor(
 }
 
 /**
- * The console a sign-in opens for this membership: the Member workspace when
- * the Member login asked for it, otherwise the role's console if the admin's
- * Workspace Access setting authorises it, and the Member workspace if not.
- * See signInWorkspace.
+ * The workspace a sign-in opens for this membership, or null when it may open
+ * none: Member only from the Member login, the role's console only from the
+ * admin login, and for a request naming neither the role's console if the
+ * admin's Workspace Access setting authorises it, then Member. See
+ * signInWorkspace.
  */
 async function sessionWorkspaceFor(
   membership: { id: string; role: MembershipRole },
-  requested?: WorkspaceScope,
+  requested?: SignInIntent,
   tx: Prisma.TransactionClient | typeof prisma = prisma
-): Promise<WorkspaceScope> {
-  if (requested === "MEMBER") return "MEMBER";
+): Promise<WorkspaceScope | null> {
   return signInWorkspace(membership.role, await mailboxWorkspacesFor(membership.id, tx), requested);
+}
+
+/**
+ * Refusals for the Member sign-in (the main /login page). Worded for the
+ * person at the keyboard: what is missing and where to go instead. A 403, not
+ * a 401: the credentials were right, the account just may not open this.
+ */
+function memberAccessDenied(reason: "no_member_access" | "no_workspace" | "staff" | "no_account", provider?: string): AppError {
+  const message = {
+    no_member_access:
+      "This account doesn't have access to the Member workspace. Ask your workspace administrator to enable it. Owners and admins can sign in to their console from the admin sign-in page.",
+    no_workspace:
+      "This account isn't a member of any Zoiko Mail workspace yet. Ask your workspace administrator for an invitation.",
+    staff: "Zoiko staff accounts can't sign in to the Member workspace. Use the staff sign-in instead.",
+    no_account: `No Zoiko Mail account uses this ${provider ?? "provider"} address. Ask your workspace administrator for an invitation, or sign in with your email and password.`,
+  }[reason];
+  return new AppError(message, 403, ErrorCodes.MEMBER_ACCESS_DENIED, { reason });
+}
+
+/**
+ * Refusals for the admin sign-in (/login/admin). That page opens an Owner,
+ * Admin or Support console and nothing else, so a person whose seats carry no
+ * console, or whose console an admin unticked, is sent to the Member sign-in
+ * rather than quietly dropped into their mailbox.
+ */
+function consoleAccessDenied(reason: "member_only" | "console_not_assigned"): AppError {
+  const message = {
+    member_only:
+      "This account doesn't have access to an admin console. To open your mailbox, use the Member sign-in page instead.",
+    console_not_assigned:
+      "Your administrator hasn't given this account access to its admin console. To open your mailbox, use the Member sign-in page instead.",
+  }[reason];
+  return new AppError(message, 403, ErrorCodes.CONSOLE_ACCESS_DENIED, { reason });
+}
+
+/** Which console refusal fits a set of seats: Member-only, or consoles withheld. */
+function consoleRefusalReason(roles: readonly MembershipRole[]): "member_only" | "console_not_assigned" {
+  return roles.every((role) => role === "MEMBER") ? "member_only" : "console_not_assigned";
+}
+
+/** The console sign-in found no workspace the person may open. */
+function noWorkspaceAuthorized(): AppError {
+  return new AppError(
+    "Your administrator hasn't given this account access to any workspace. Ask them to update your mailbox's workspace access.",
+    403,
+    ErrorCodes.WORKSPACE_ACCESS_NOT_ASSIGNED
+  );
 }
 
 function buildAccessToken(
@@ -227,7 +284,8 @@ function buildAccessToken(
 function buildRefreshToken(
   membership: MembershipWithRelations,
   workspace: WorkspaceScope,
-  continueSessionId?: string
+  continueSessionId?: string,
+  remember = false
 ): {
   token: string;
   jti: string;
@@ -239,6 +297,10 @@ function buildRefreshToken(
   // a new one, which is what makes "everything that happened in this session"
   // a question the audit log can answer.
   const sessionId = continueSessionId ?? jti;
+  // "Remember me for 30 days". Each rotation re-issues with the same lifetime,
+  // so a remembered session stays remembered while it is in use; an idle one
+  // still ends when its last refresh token expires.
+  const lifetime = refreshLifetime(remember);
   const payload: RefreshTokenPayload = {
     sub: membership.userId,
     tenantId: membership.tenantId,
@@ -249,19 +311,22 @@ function buildRefreshToken(
     // been reduced.
     workspace,
     sid: sessionId,
+    ...(remember ? { remember: true } : {}),
     type: "refresh",
     jti,
   };
 
   const token = jwt.sign(payload, env.JWT_REFRESH_SECRET, {
-    expiresIn: env.JWT_REFRESH_EXPIRES_IN as jwt.SignOptions["expiresIn"],
+    expiresIn: lifetime as jwt.SignOptions["expiresIn"],
   });
 
-  const expiresAt = new Date(
-    Date.now() + parseDurationToMs(env.JWT_REFRESH_EXPIRES_IN)
-  );
+  const expiresAt = new Date(Date.now() + parseDurationToMs(lifetime));
 
   return { token, jti, sessionId, expiresAt };
+}
+
+function refreshLifetime(remember: boolean): string {
+  return remember ? env.JWT_REFRESH_REMEMBER_EXPIRES_IN : env.JWT_REFRESH_EXPIRES_IN;
 }
 
 /**
@@ -270,13 +335,17 @@ function buildRefreshToken(
  * tokens always carry `type: "access"`. Kept on the same secret so we're
  * not managing a third JWT secret for a token this narrow in scope.
  */
-function buildPendingToken(userId: string): {
+function buildPendingToken(
+  userId: string,
+  workspace?: SignInIntent
+): {
   token: string;
   expiresIn: string;
 } {
   const payload: PendingTokenPayload = {
     sub: userId,
     type: "pending",
+    ...(workspace === "MEMBER" || workspace === "CONSOLE" ? { workspace } : {}),
   };
 
   const token = jwt.sign(payload, env.JWT_ACCESS_SECRET, {
@@ -294,7 +363,7 @@ function buildPendingToken(userId: string): {
  */
 const SELECTION_TOKEN_EXPIRES_IN = "15m";
 
-function buildSelectionToken(userId: string, workspace?: WorkspaceScope): {
+function buildSelectionToken(userId: string, workspace?: SignInIntent, remember = false): {
   token: string;
   expiresIn: string;
 } {
@@ -302,7 +371,8 @@ function buildSelectionToken(userId: string, workspace?: WorkspaceScope): {
     sub: userId,
     type: "selection",
     jti: uuidv4(),
-    ...(workspace === "MEMBER" ? { workspace } : {}),
+    ...(workspace === "MEMBER" || workspace === "CONSOLE" ? { workspace } : {}),
+    ...(remember ? { remember: true } : {}),
   };
 
   const token = jwt.sign(payload, env.JWT_ACCESS_SECRET, {
@@ -355,7 +425,8 @@ const MFA_CHALLENGE_EXPIRES_IN = "10m";
 function buildMfaChallengeToken(
   userId: string,
   intent: MfaChallengeTokenPayload["intent"],
-  enrolment: boolean
+  enrolment: boolean,
+  remember = false
 ): { token: string; expiresIn: string } {
   const payload: MfaChallengeTokenPayload = {
     sub: userId,
@@ -363,6 +434,7 @@ function buildMfaChallengeToken(
     jti: uuidv4(),
     enrolment,
     intent,
+    ...(remember ? { remember: true } : {}),
   };
   const token = jwt.sign(payload, env.JWT_ACCESS_SECRET, {
     expiresIn: MFA_CHALLENGE_EXPIRES_IN,
@@ -587,11 +659,12 @@ async function issueSession(
   workspace: WorkspaceScope,
   tx: Prisma.TransactionClient | typeof prisma = prisma,
   continueSessionId?: string,
-  device?: SessionDeviceMetadata
+  device?: SessionDeviceMetadata,
+  remember = false
 ): Promise<AuthSessionResponse> {
   // The refresh token is minted first because it decides the session id,
   // which the access token then carries (AC-001).
-  const refresh = buildRefreshToken(membership, workspace, continueSessionId);
+  const refresh = buildRefreshToken(membership, workspace, continueSessionId, remember);
   const accessToken = buildAccessToken(membership, workspace, refresh.sessionId);
 
   await persistRefreshToken(membership, refresh.token, refresh.expiresAt, tx, device, refresh.sessionId);
@@ -956,7 +1029,16 @@ export class AuthService {
     pendingToken: string,
     context: RequestContext
   ): Promise<AuthState> {
-    const userId = this.verifyPendingToken(pendingToken);
+    const pending = this.readPendingToken(pendingToken);
+    const userId = pending.sub;
+    // Member-only when the client asks, or when the invitation was found by a
+    // Member sign-in (the claim rides in the pending token), so leaving the
+    // field off the request cannot turn that flow into a console sign-in.
+    const memberOnly = input.workspace === "MEMBER" || pending.workspace === "MEMBER";
+    // The admin sign-in's counterpart: the join opens the role's console or
+    // nothing. Member wins when both are claimed, as the narrower of the two.
+    const consoleOnly = !memberOnly && (input.workspace === "CONSOLE" || pending.workspace === "CONSOLE");
+    const intent: SignInIntent | undefined = memberOnly ? "MEMBER" : consoleOnly ? "CONSOLE" : undefined;
 
     const session = await prisma.$transaction(async (tx) => {
       const invitation = await tx.tenantMembership.findFirst({
@@ -987,6 +1069,19 @@ export class AuthService {
       const user = await tx.appUser.findUnique({ where: { id: userId } });
       if (!user) {
         throw new AppError("Account not found", 401, ErrorCodes.UNAUTHORIZED);
+      }
+      // The same rule createWorkspace applies. /auth/register hands out a
+      // pending token before the emailed code is checked; without this, that
+      // token could accept an invitation sent to an address its holder never
+      // proved they own, and take the invitee's seat. otpService.verify sets
+      // emailVerifiedAt, as does a Google or Microsoft sign-in that proved
+      // the address, so every legitimate join already has it.
+      if (!user.emailVerifiedAt && process.env.NODE_ENV === "production") {
+        throw new AppError(
+          "Verify your email address before accepting this invitation",
+          403,
+          ErrorCodes.EMAIL_NOT_VERIFIED
+        );
       }
       // Same activation rule as createWorkspace: verifying the OTP plus a
       // successful join promotes a pending account to ACTIVE.
@@ -1045,13 +1140,21 @@ export class AuthService {
         );
       }
 
+      // An invited Admin whose mailbox was created Member-only joins in the
+      // Member workspace, as a sign-in would put them; a join that started at
+      // the Member sign-in joins in Member or not at all.
+      const scope = await sessionWorkspaceFor(membershipWithRelations, intent, tx);
+      if (!scope) {
+        // The invitation is still accepted (committed below); only the
+        // session is withheld, and the refusal is raised after the commit.
+        return { membership: membershipWithRelations, session: null };
+      }
+
       return {
         membership: membershipWithRelations,
         session: await issueSession(
           membershipWithRelations,
-          // An invited Admin whose mailbox was created Member-only joins in
-          // the Member workspace, as a sign-in would put them.
-          await sessionWorkspaceFor(membershipWithRelations, undefined, tx),
+          scope,
           tx,
           undefined,
           {
@@ -1063,6 +1166,20 @@ export class AuthService {
       };
     });
 
+    if (!session.session) {
+      const joiner = session.membership.user;
+      await this.recordSignInRefusal(
+        joiner.id,
+        joiner.email,
+        memberOnly ? "member_join_no_member_access" : consoleOnly ? "console_join_no_console_access" : "join_workspace_not_authorised",
+        context
+      );
+      if (memberOnly) throw memberAccessDenied("no_member_access");
+      if (consoleOnly) throw consoleAccessDenied(consoleRefusalReason([session.membership.role]));
+      throw noWorkspaceAuthorized();
+    }
+    const joined = { membership: session.membership, session: session.session };
+
     // Gated after the transaction, not inside it: the membership must be
     // committed either way — the invitation has been accepted — and only the
     // session it would have handed back is withheld.
@@ -1070,26 +1187,26 @@ export class AuthService {
     const gate = await this.mfaGate(
       joiner,
       { id: joiner.id, email: joiner.email, displayName: joiner.displayName },
-      toWorkspaceOption(session.membership),
+      toWorkspaceOption(joined.membership),
       {
         kind: "tenant",
-        tenantId: session.membership.tenantId,
-        membershipId: session.membership.id,
-        workspace: session.session.workspace,
+        tenantId: joined.membership.tenantId,
+        membershipId: joined.membership.id,
+        workspace: joined.session.workspace,
       },
-      session.membership.role,
+      joined.membership.role,
       context
     );
     if (gate) {
       // The session minted inside the transaction must not survive the gate.
       await prisma.refreshToken.updateMany({
-        where: { userId, tenantId: session.membership.tenantId, revokedAt: null },
+        where: { userId, tenantId: joined.membership.tenantId, revokedAt: null },
         data: { revokedAt: new Date() },
       });
       return gate;
     }
 
-    return { state: "SIGNED_IN", session: session.session };
+    return { state: "SIGNED_IN", session: joined.session };
   }
 
   /**
@@ -1256,16 +1373,12 @@ export class AuthService {
       throw new AppError("Invalid email or password", 401, ErrorCodes.UNAUTHORIZED);
     }
 
-    // A Google-only account has no password hash. Say so explicitly rather
+    // A Google- or Microsoft-only account has no password hash. Say so explicitly rather
     // than returning "invalid password" — the user has no password to get
     // wrong, and a vague error just sends them to the reset flow in a loop.
     if (!user.passwordHash) {
       await this.recordLoginFailure(user.id, input.email, "password_login_unavailable", context);
-      throw new AppError(
-        "This account signs in with Google. Use \"Continue with Google\" instead.",
-        401,
-        ErrorCodes.UNAUTHORIZED
-      );
+      throw new AppError(await this.passwordlessSignInHint(user.id), 401, ErrorCodes.UNAUTHORIZED);
     }
 
     const passwordValid = await verifyPassword(input.password, user.passwordHash);
@@ -1279,7 +1392,13 @@ export class AuthService {
     // only by the Member login, which always opens the Member workspace.
     // Signing in with a mailbox address opens that mailbox's workspace,
     // unless the client named one explicitly.
-    return this.resolveAuthState(user, input.tenantId ?? account?.tenantId, context, input.workspace);
+    return this.resolveAuthState(
+      user,
+      input.tenantId ?? account?.tenantId,
+      context,
+      input.workspace,
+      input.rememberMe === true
+    );
   }
 
   /**
@@ -1304,12 +1423,54 @@ export class AuthService {
     context: RequestContext
   ): Promise<AuthState> {
     const profile = await verifyGoogleIdToken(input.idToken);
+    return this.signInWithIdentity("GOOGLE", profile, context, input.rememberMe === true, input.workspace);
+  }
 
-    // 1. Returning user — the Google account is already linked.
+  /**
+   * "Continue with Microsoft". The same contract as Google above: the browser
+   * hands over a Microsoft identity platform ID token, verified in
+   * microsoft.verifier.ts (signature, audience, issuer, tenant and, crucially,
+   * that Microsoft vouches for the email), and the account it resolves to
+   * lands on the same console any other sign-in would open.
+   */
+  async loginWithMicrosoft(
+    input: MicrosoftLoginInput,
+    context: RequestContext
+  ): Promise<AuthState> {
+    const profile = await verifyMicrosoftIdToken(input.idToken);
+    return this.signInWithIdentity(
+      "MICROSOFT",
+      { ...profile, avatarUrl: null },
+      context,
+      input.rememberMe === true,
+      input.workspace
+    );
+  }
+
+  /**
+   * Shared by every external identity provider: find the linked account,
+   * create one, or link to an existing verified account, then resolve the
+   * sign-in exactly as the password path does.
+   *
+   * `intendedWorkspace` is "MEMBER" from the Member sign-in page. That page
+   * never creates an account: a person with no Zoiko Mail account has no
+   * Member access to grant, and a new account would only lead to creating a
+   * workspace, which is the Owner console.
+   */
+  private async signInWithIdentity(
+    provider: "GOOGLE" | "MICROSOFT",
+    profile: { providerUserId: string; email: string; displayName: string; avatarUrl?: string | null },
+    context: RequestContext,
+    remember: boolean,
+    intendedWorkspace?: SignInIntent
+  ): Promise<AuthState> {
+    const providerName = provider === "GOOGLE" ? "Google" : "Microsoft";
+
+    // 1. Returning user — the provider account is already linked.
     const identity = await prisma.userIdentity.findUnique({
       where: {
         provider_providerUserId: {
-          provider: "GOOGLE",
+          provider,
           providerUserId: profile.providerUserId,
         },
       },
@@ -1319,34 +1480,34 @@ export class AuthService {
     if (identity) {
       await prisma.userIdentity.update({
         where: { id: identity.id },
-        // Google addresses can change; keep the record current.
+        // Provider addresses can change; keep the record current.
         data: { lastUsedAt: new Date(), email: profile.email },
       });
-      return this.resolveAuthState(
-        identity.user,
-        undefined,
-        context
-      );
+      return this.resolveAuthState(identity.user, undefined, context, intendedWorkspace, remember);
     }
 
     const existingUser = await userRepository.findByEmail(profile.email);
     await ensureSystemTenant();
 
-    // 2. Brand-new identity. Google already verified the address, so this
-    //    account skips the OTP step entirely — that's the UX win.
+    if (!existingUser && intendedWorkspace === "MEMBER") {
+      throw memberAccessDenied("no_account", providerName);
+    }
+
+    // 2. Brand-new identity. The provider already verified the address, so
+    //    this account skips the OTP step entirely — that's the UX win.
     if (!existingUser) {
       const created = await prisma.$transaction(async (tx) => {
         const user = await tx.appUser.create({
           data: {
             email: profile.email,
-            // Null, not an empty string: a Google-only account has no
+            // Null, not an empty string: a provider-only account has no
             // password, and the column is nullable. main wrote "" because
             // its schema still declared the field non-null while its own
             // migration had already dropped the constraint; that drift is
             // fixed here, so the honest value fits.
             passwordHash: null,
             displayName: profile.displayName,
-            avatarUrl: profile.avatarUrl,
+            avatarUrl: profile.avatarUrl ?? null,
             status: "ACTIVE",
             emailVerifiedAt: new Date(),
           },
@@ -1354,7 +1515,7 @@ export class AuthService {
         await tx.userIdentity.create({
           data: {
             userId: user.id,
-            provider: "GOOGLE",
+            provider,
             providerUserId: profile.providerUserId,
             email: profile.email,
             lastUsedAt: new Date(),
@@ -1363,7 +1524,10 @@ export class AuthService {
         await auditService.record({
           tenantId: SYSTEM_TENANT_ID,
           actorUserId: user.id,
-          eventType: AuditEventTypes.USER_REGISTERED_VIA_GOOGLE,
+          eventType:
+            provider === "GOOGLE"
+              ? AuditEventTypes.USER_REGISTERED_VIA_GOOGLE
+              : AuditEventTypes.USER_REGISTERED_VIA_MICROSOFT,
           targetType: "AppUser",
           targetId: user.id,
           requestId: context.requestId,
@@ -1374,11 +1538,7 @@ export class AuthService {
         return user;
       });
 
-      return this.resolveAuthState(
-        created,
-        undefined,
-        context
-      );
+      return this.resolveAuthState(created, undefined, context, intendedWorkspace, remember);
     }
 
     // 3. A local account already holds this email — decide whether to link.
@@ -1386,8 +1546,8 @@ export class AuthService {
     // The dangerous case: register() creates a PENDING_VERIFICATION user
     // before OTP is confirmed. If we auto-linked those, an attacker could
     // register victim@gmail.com, never verify, and then the real victim's
-    // Google sign-in would drop them into the attacker's account. So we
-    // only link when the local side has independently proven ownership.
+    // Google or Microsoft sign-in would drop them into the attacker's account.
+    // So we only link when the local side has independently proven ownership.
     const claimingInvite = existingUser.status === "INVITED";
     const locallyVerified = existingUser.emailVerifiedAt !== null;
 
@@ -1395,7 +1555,10 @@ export class AuthService {
       await auditService.record({
         tenantId: SYSTEM_TENANT_ID,
         actorUserId: existingUser.id,
-        eventType: AuditEventTypes.GOOGLE_LOGIN_BLOCKED,
+        eventType:
+          provider === "GOOGLE"
+            ? AuditEventTypes.GOOGLE_LOGIN_BLOCKED
+            : AuditEventTypes.MICROSOFT_LOGIN_BLOCKED,
         targetType: "AppUser",
         targetId: existingUser.id,
         requestId: context.requestId,
@@ -1404,7 +1567,7 @@ export class AuthService {
         metadata: { email: profile.email, reason: "local_account_unverified" },
       });
       throw new AppError(
-        "An unverified account already exists for this email. Finish email verification, then sign in with Google.",
+        `An unverified account already exists for this email. Finish email verification, then sign in with ${providerName}.`,
         409,
         ErrorCodes.EMAIL_NOT_VERIFIED
       );
@@ -1418,13 +1581,13 @@ export class AuthService {
           // same way register() does for the password path.
           status: claimingInvite ? "ACTIVE" : existingUser.status,
           emailVerifiedAt: existingUser.emailVerifiedAt ?? new Date(),
-          avatarUrl: existingUser.avatarUrl ?? profile.avatarUrl,
+          avatarUrl: existingUser.avatarUrl ?? profile.avatarUrl ?? null,
         },
       });
       await tx.userIdentity.create({
         data: {
           userId: user.id,
-          provider: "GOOGLE",
+          provider,
           providerUserId: profile.providerUserId,
           email: profile.email,
           lastUsedAt: new Date(),
@@ -1439,16 +1602,30 @@ export class AuthService {
         requestId: context.requestId,
         ipAddress: context.ipAddress,
         userAgent: context.userAgent,
-        metadata: { provider: "GOOGLE", email: profile.email, claimedInvite: claimingInvite },
+        metadata: { provider, email: profile.email, claimedInvite: claimingInvite },
       }, tx);
       return user;
     });
 
-    return this.resolveAuthState(
-      linked,
-      undefined,
-      context
-    );
+    return this.resolveAuthState(linked, undefined, context, intendedWorkspace, remember);
+  }
+
+  /**
+   * What to tell someone who tries a password on an account that has none:
+   * name the provider they actually use, so they are not sent round the
+   * reset flow for a password that never existed.
+   */
+  private async passwordlessSignInHint(userId: string): Promise<string> {
+    const identities = await prisma.userIdentity.findMany({
+      where: { userId },
+      select: { provider: true },
+      orderBy: { lastUsedAt: "desc" },
+    });
+    const providers = identities.map((identity) => identity.provider);
+    if (providers.includes("MICROSOFT") && !providers.includes("GOOGLE")) {
+      return "This account signs in with Microsoft. Use \"Continue with Microsoft\" instead.";
+    }
+    return "This account signs in with Google. Use \"Continue with Google\" instead.";
   }
 
   /** Ordered guard chain. First matching guard decides the state. */
@@ -1462,7 +1639,10 @@ export class AuthService {
     user: Awaited<ReturnType<typeof userRepository.findByEmail>> & {},
     selectedTenantId: string | undefined,
     context: RequestContext,
-    intendedWorkspace?: WorkspaceScope
+    intendedWorkspace?: SignInIntent,
+    // "Remember me for 30 days". Carried through the selection and MFA
+    // tokens, so the choice made on the sign-in page survives the extra step.
+    remember = false
   ): Promise<AuthState> {
     const publicUser: PublicUser = {
       id: user.id,
@@ -1470,8 +1650,19 @@ export class AuthService {
       displayName: user.displayName,
     };
 
+    // The Member sign-in (main /login page) opens the Member workspace or
+    // nothing. Every refusal below is raised before any token is minted.
+    const memberOnly = intendedWorkspace === "MEMBER";
+    const refuseMember = async (reason: Parameters<typeof memberAccessDenied>[0]) => {
+      await this.recordSignInRefusal(user.id, user.email, `member_signin_${reason}`, context);
+      return memberAccessDenied(reason);
+    };
+
     // 1. Account status (evaluated before any tenant concern).
     if (user.status === "PENDING_VERIFICATION") {
+      // An unverified registration has no workspace yet; finishing it means
+      // creating one, which is the Owner console, not this sign-in.
+      if (memberOnly) throw await refuseMember("no_workspace");
       const pending = buildPendingToken(user.id);
       return {
         state: "EMAIL_VERIFICATION_REQUIRED",
@@ -1492,6 +1683,8 @@ export class AuthService {
 
     // 2. Platform-staff branch — staff resolve to a console, not a tenant.
     if (user.platformRole !== "NONE") {
+      // The staff console is never reachable from the Member sign-in.
+      if (memberOnly) throw await refuseMember("staff");
       // Support actors are named in AC-002 alongside Owners and Admins, and a
       // staff console reaches across every workspace, so the gate matters more
       // here than anywhere.
@@ -1501,7 +1694,8 @@ export class AuthService {
         undefined,
         { kind: "platform", platformRole: user.platformRole },
         user.platformRole,
-        context
+        context,
+        remember
       );
       if (staffGate) return staffGate;
 
@@ -1539,12 +1733,55 @@ export class AuthService {
 
     // 3. Resolve every membership (repository no longer hides non-active ones).
     const memberships = await membershipRepository.findByUserId(user.id);
-    const nonRemoved = memberships.filter((m) => m.status !== "REMOVED");
+    let nonRemoved = memberships.filter((m) => m.status !== "REMOVED");
     const invited = nonRemoved.filter((m) => m.status === "INVITED");
+
+    if (memberOnly) {
+      // No workspace at all: nothing to open, and NO_WORKSPACE would lead to
+      // creating one (the Owner console).
+      if (nonRemoved.length === 0) throw await refuseMember("no_workspace");
+      // Only workspaces where the person's mailbox allows Member are offered
+      // or opened, invitations included: an invitation to a seat whose
+      // mailbox excludes Member would be accepted (and committed) only for
+      // the join to refuse the session. An invited seat with no mailbox yet
+      // passes, as everywhere (it gets a Member mailbox on first use).
+      const eligible: typeof nonRemoved = [];
+      for (const membership of nonRemoved) {
+        if (memberWorkspaceAuthorized(await mailboxWorkspacesFor(membership.id))) {
+          eligible.push(membership);
+        }
+      }
+      if (eligible.length === 0) throw await refuseMember("no_member_access");
+      nonRemoved = eligible;
+    }
+
+    // The admin sign-in (/login/admin) offers and opens only seats with a
+    // console the person may use: an Owner, Admin or Support role whose
+    // console the admin's Workspace Access setting allows. A Member seat, or
+    // a console unticked on the person's mailbox, is left out rather than
+    // opened as the Member workspace; with nothing left, the sign-in is
+    // refused and pointed at the Member sign-in. Invitations are filtered the
+    // same way, so a Member invitation is accepted from /login instead. A
+    // person with no seats at all still reaches NO_WORKSPACE below: creating a
+    // workspace makes them its Owner, which is this page's business.
+    if (intendedWorkspace === "CONSOLE" && nonRemoved.length > 0) {
+      const eligible: typeof nonRemoved = [];
+      for (const membership of nonRemoved) {
+        if (consoleWorkspaceAuthorized(membership.role, await mailboxWorkspacesFor(membership.id))) {
+          eligible.push(membership);
+        }
+      }
+      if (eligible.length === 0) {
+        const reason = consoleRefusalReason(nonRemoved.map((m) => m.role));
+        await this.recordSignInRefusal(user.id, user.email, `console_signin_${reason}`, context);
+        throw consoleAccessDenied(reason);
+      }
+      nonRemoved = eligible;
+    }
 
     if (nonRemoved.length === 0) {
       if (invited.length > 0) {
-        const pending = buildPendingToken(user.id);
+        const pending = buildPendingToken(user.id, intendedWorkspace);
         return {
           state: "INVITATION_PENDING",
           user: publicUser,
@@ -1569,7 +1806,7 @@ export class AuthService {
     if (selectedTenantId) {
       const chosen = nonRemoved.find((m) => m.tenantId === selectedTenantId);
       if (!chosen) {
-        const selection = buildSelectionToken(user.id, intendedWorkspace);
+        const selection = buildSelectionToken(user.id, intendedWorkspace, remember);
         return {
           state: "WORKSPACE_SELECTION",
           user: publicUser,
@@ -1583,7 +1820,8 @@ export class AuthService {
         chosen,
         publicUser,
         context,
-        intendedWorkspace
+        intendedWorkspace,
+        remember
       );
     }
 
@@ -1593,7 +1831,8 @@ export class AuthService {
         nonRemoved[0]!,
         publicUser,
         context,
-        intendedWorkspace
+        intendedWorkspace,
+        remember
       );
     }
 
@@ -1602,7 +1841,7 @@ export class AuthService {
     // Issue a short-lived selection token so the client can call /auth/select-
     // workspace without asking the user for their password again. A Member
     // login's intent rides along, so the pick still opens the Member workspace.
-    const selection = buildSelectionToken(user.id, intendedWorkspace);
+    const selection = buildSelectionToken(user.id, intendedWorkspace, remember);
     return {
       state: "WORKSPACE_SELECTION",
       user: publicUser,
@@ -1622,7 +1861,7 @@ export class AuthService {
     context: RequestContext
   ): Promise<AuthState> {
     // 1. Verify the selection token and extract userId.
-    const { userId, jti, expiresAt, workspace } = this.verifySelectionToken(
+    const { userId, jti, expiresAt, workspace, remember } = this.verifySelectionToken(
       input.selectionToken
     );
 
@@ -1646,7 +1885,7 @@ export class AuthService {
       // All the membership-lookup, account-status, tenant-status and
       // membership-status logic lives in the shared resolver — we just point
       // it at the picked workspace.
-      result = await this.resolveAuthState(user, input.tenantId, context, workspace);
+      result = await this.resolveAuthState(user, input.tenantId, context, workspace, remember);
     } catch (error) {
       // The pick blew up rather than resolving, so nothing was issued. Hand
       // the token back or a transient fault would cost the user their login.
@@ -1732,7 +1971,8 @@ export class AuthService {
     workspace: WorkspaceOption | undefined,
     intent: MfaChallengeTokenPayload["intent"],
     role: MembershipRole | Exclude<PlatformRole, "NONE">,
-    context: RequestContext
+    context: RequestContext,
+    remember = false
   ): Promise<AuthState | null> {
     // A session opened for the Member workspace owes no second factor,
     // whatever the role (product decision, 13 Oct 2026: the Member login is
@@ -1747,7 +1987,7 @@ export class AuthService {
     if (!required) return null;
 
     const enrolled = await mfaService.isEnrolled(user.id);
-    const challenge = buildMfaChallengeToken(user.id, intent, !enrolled);
+    const challenge = buildMfaChallengeToken(user.id, intent, !enrolled, remember);
 
     await ensureSystemTenant();
     await auditService.record({
@@ -1870,7 +2110,8 @@ export class AuthService {
         deviceLabel: labelForUserAgent(context.userAgent),
         ipAddress: context.ipAddress ?? null,
         userAgent: context.userAgent ?? null,
-      }
+      },
+      payload.remember === true
     );
     await auditService.record({
       tenantId: membership.tenantId,
@@ -1974,7 +2215,8 @@ export class AuthService {
         deviceLabel: labelForUserAgent(context.userAgent),
         ipAddress: context.ipAddress ?? null,
         userAgent: context.userAgent ?? null,
-      }
+      },
+      payload.remember === true
     );
     return { recoveryCodes, auth: { state: "SIGNED_IN", session } };
   }
@@ -1984,7 +2226,8 @@ export class AuthService {
     membership: MembershipWithRelations,
     publicUser: PublicUser,
     context: RequestContext,
-    intendedWorkspace?: WorkspaceScope
+    intendedWorkspace?: SignInIntent,
+    remember = false
   ): Promise<AuthState> {
     const workspace = toWorkspaceOption(membership);
     // Decided once, here, so the MFA challenge and the session it completes
@@ -1998,7 +2241,9 @@ export class AuthService {
       return { state: "WORKSPACE_SUSPENDED", user: publicUser, workspace };
     }
     if (membership.status === "INVITED") {
-      const pending = buildPendingToken(user.id);
+      // A Member sign-in's intent rides along, so accepting this invitation
+      // stays Member-only even if the client leaves `workspace` off the join.
+      const pending = buildPendingToken(user.id, intendedWorkspace);
       return {
         state: "INVITATION_PENDING",
         user: publicUser,
@@ -2011,6 +2256,7 @@ export class AuthService {
     }
 
     if (membership.status === "REMOVED") {
+      if (intendedWorkspace === "MEMBER") throw memberAccessDenied("no_workspace");
       // Same treatment as the no-membership path: a removed member has no
       // workspace, so give them a token to create one rather than a dead end.
       const removedPending = buildPendingToken(user.id);
@@ -2020,6 +2266,25 @@ export class AuthService {
         pendingToken: removedPending.token,
         expiresIn: removedPending.expiresIn,
       };
+    }
+
+    // The workspace this sign-in may open. The Member sign-in gets Member or
+    // a refusal, never a console; the console sign-in gets its console, then
+    // Member, or a refusal when the admin allowed neither. Checked here,
+    // after the status states above (which open nothing) and before the MFA
+    // challenge or session that would carry the scope.
+    //
+    // The admin sign-in is the mirror image: its console or a refusal, never
+    // the Member workspace.
+    if (
+      !scope ||
+      (intendedWorkspace === "MEMBER" && scope !== "MEMBER") ||
+      (intendedWorkspace === "CONSOLE" && scope === "MEMBER")
+    ) {
+      await this.recordSignInRefusal(user.id, user.email, "workspace_not_authorised", context);
+      if (intendedWorkspace === "MEMBER") throw memberAccessDenied("no_member_access");
+      if (intendedWorkspace === "CONSOLE") throw consoleAccessDenied(consoleRefusalReason([membership.role]));
+      throw noWorkspaceAuthorized();
     }
 
     // AC-002: "MFA is enforced for Owners, Admins and Support actors." The
@@ -2037,7 +2302,8 @@ export class AuthService {
         workspace: scope,
       },
       membership.role,
-      context
+      context,
+      remember
     );
     if (gate) return gate;
 
@@ -2066,7 +2332,8 @@ export class AuthService {
         deviceLabel: labelForUserAgent(context.userAgent),
         ipAddress: context.ipAddress ?? null,
         userAgent: context.userAgent ?? null,
-      }
+      },
+      remember
     );
     await auditService.record({
       tenantId: membership.tenantId,
@@ -2167,7 +2434,7 @@ export class AuthService {
     const scope = payload.workspace ?? workspaceScopeForRole(membership.role);
     if (!consoleAuthorized(membership.role, scope, await mailboxWorkspacesFor(membership.id))) {
       throw new AppError(
-        "Your access to this workspace was removed by an administrator. Sign in again to continue in the Member workspace.",
+        workspaceAccessRemovedMessage(scope),
         403,
         ErrorCodes.WORKSPACE_ACCESS_NOT_ASSIGNED,
         { workspace: scope }
@@ -2200,7 +2467,9 @@ export class AuthService {
           deviceLabel: labelForUserAgent(context.userAgent),
           ipAddress: context.ipAddress ?? null,
           userAgent: context.userAgent ?? null,
-        }
+        },
+        // A remembered session stays remembered across rotations.
+        payload.remember === true
       );
       await auditService.record(
         {
@@ -2502,6 +2771,11 @@ export class AuthService {
   }
 
   private verifyPendingToken(token: string): string {
+    return this.readPendingToken(token).sub;
+  }
+
+  /** The verified pending token, claims included (see PendingTokenPayload). */
+  private readPendingToken(token: string): PendingTokenPayload {
     let payload: unknown;
 
     try {
@@ -2521,14 +2795,19 @@ export class AuthService {
       throw new AppError("Invalid pending session", 401, ErrorCodes.TOKEN_INVALID);
     }
 
-    return payload.sub;
+    return {
+      sub: payload.sub,
+      type: "pending",
+      ...(payload.workspace === "MEMBER" || payload.workspace === "CONSOLE" ? { workspace: payload.workspace } : {}),
+    };
   }
 
   private verifySelectionToken(token: string): {
     userId: string;
     jti: string;
     expiresAt: Date;
-    workspace?: WorkspaceScope;
+    workspace?: SignInIntent;
+    remember: boolean;
   } {
     let payload: unknown;
 
@@ -2557,15 +2836,32 @@ export class AuthService {
       userId: payload.sub,
       jti: payload.jti,
       expiresAt: new Date((exp ?? Math.floor(Date.now() / 1000)) * 1000),
-      workspace: payload.workspace === "MEMBER" ? "MEMBER" : undefined,
+      workspace: payload.workspace === "MEMBER" || payload.workspace === "CONSOLE" ? payload.workspace : undefined,
+      remember: payload.remember === true,
     };
+  }
+
+  /**
+   * A sign-in whose credentials were right but which may not open what it
+   * asked for (see AuditEventTypes.LOGIN_REFUSED). Audited, but never counted
+   * as a failed login: five refused Member sign-ins by an Owner are not a
+   * credential-stuffing run.
+   */
+  private async recordSignInRefusal(
+    userId: string,
+    email: string,
+    reason: string,
+    context: RequestContext
+  ): Promise<void> {
+    await this.recordLoginFailure(userId, email, reason, context, { refused: true });
   }
 
   private async recordLoginFailure(
     userId: string | null,
     email: string,
     reason: string,
-    context: RequestContext
+    context: RequestContext,
+    options: { refused?: boolean } = {}
   ): Promise<void> {
     let tenantId = SYSTEM_TENANT_ID;
 
@@ -2587,7 +2883,7 @@ export class AuthService {
     await auditService.record({
       tenantId,
       actorUserId: userId,
-      eventType: AuditEventTypes.LOGIN_FAILED,
+      eventType: options.refused ? AuditEventTypes.LOGIN_REFUSED : AuditEventTypes.LOGIN_FAILED,
       targetType: "AppUser",
       targetId: userId,
       requestId: context.requestId,
@@ -2602,7 +2898,7 @@ export class AuthService {
     // Surfaces a credential-stuffing run as an alert rather than as
     // something an owner would only find by reading the log. Skipped for
     // the system tenant, where there is no owner to tell.
-    if (userId && tenantId !== SYSTEM_TENANT_ID) {
+    if (userId && tenantId !== SYSTEM_TENANT_ID && !options.refused) {
       await securityAlertService.recordFailedLoginBurst(tenantId, userId, email, {
         ipAddress: context.ipAddress ?? null,
         userAgent: context.userAgent ?? null,

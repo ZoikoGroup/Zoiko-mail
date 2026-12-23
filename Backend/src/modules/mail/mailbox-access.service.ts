@@ -15,6 +15,7 @@ import { securityAlertService } from "../security-alert/security-alert.service.j
 import { assertCanManageRole } from "../membership/membership.service.js";
 import { stalwartClient } from "../stalwart/stalwart.client.js";
 import { StalwartError, type MailHostingProvider } from "../stalwart/stalwart.types.js";
+import { sseManager } from "../../common/sse/sse.manager.js";
 
 /**
  * Who a mailbox opens for, and how its owner gets back in.
@@ -44,9 +45,12 @@ export interface MailboxActor {
  * the Admin workspace never lets an admin read that member's mail.
  *
  * For a personal mailbox it is also the explicit authorisation for its owner
- * to sign into the Admin, Owner or Support console (consoleAuthorized): the
- * role must reach the console and the mailbox must list it. The Member
- * workspace needs no authorisation, and an Owner always reaches Owner.
+ * to open each workspace (consoleAuthorized): Admin, Owner and Support need
+ * the role to reach the console and the mailbox to list it; the Member
+ * workspace (webmail, and the Member sign-in at /login) needs the mailbox to
+ * list MEMBER. Unticking Member therefore removes the owner's webmail access.
+ * An Owner always reaches Owner, and someone with no personal mailbox yet may
+ * open Member (the mailbox is created on first use with MEMBER).
  */
 export function assignableWorkspaces(): MembershipRole[] {
   return [...WORKSPACE_SCOPES];
@@ -427,6 +431,15 @@ export class MailboxAccessService {
           tx
         );
       });
+      // Requests are re-checked against the mailbox on every call
+      // (tenantContext), but a live-update stream is checked only when it
+      // connects. End the owner's open streams when a workspace is taken
+      // away, so they stop receiving events now; each reconnects only if its
+      // session may still open its workspace.
+      const removed = before.some((scope) => !workspaces.includes(scope));
+      if (removed && mailbox.membership?.userId) {
+        sseManager.endSessions({ userId: mailbox.membership.userId, tenantId: actor.tenantId });
+      }
     }
     return {
       mailboxId: mailbox.id,

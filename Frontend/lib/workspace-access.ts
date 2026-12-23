@@ -7,6 +7,7 @@ import { clearTokens, isLoggedIn, setSignOutNotice } from "./auth-storage";
 import { useMe } from "./auth-hooks";
 import type { MeResponse } from "./auth-api";
 import { workspaceDenialNotice, type WorkspaceScope } from "./workspace";
+import { signInPath } from "./member-sign-in";
 
 /**
  * Gate for a workspace shell, and deliberately fail-closed.
@@ -62,7 +63,7 @@ export function useWorkspaceAccess(workspace: WorkspaceScope): WorkspaceAccess {
 
   useEffect(() => {
     if (!authenticated) {
-      router.replace("/login");
+      router.replace(signInPath(workspace));
       return;
     }
     // Still deciding: say nothing and render nothing.
@@ -71,7 +72,7 @@ export function useWorkspaceAccess(workspace: WorkspaceScope): WorkspaceAccess {
     // The identity could not be established at all — the api client has
     // already explained anything it knew about, so say nothing over the top.
     if (error) {
-      router.replace("/login");
+      router.replace(signInPath(workspace));
       return;
     }
 
@@ -82,7 +83,7 @@ export function useWorkspaceAccess(workspace: WorkspaceScope): WorkspaceAccess {
     // what made this class of bug invisible.
     setSignOutNotice(workspaceDenialNotice(workspace, sessionWorkspace));
     clearTokens();
-    router.replace("/login");
+    router.replace(signInPath(workspace));
   }, [authenticated, isLoading, error, sessionWorkspace, workspace, router]);
 
   return allowed ? "allowed" : "checking";

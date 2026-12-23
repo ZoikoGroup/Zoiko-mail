@@ -74,10 +74,11 @@ async function signInAs(page: import("@playwright/test").Page, tenant: string, e
     )
   );
 
-  await page.goto("/login");
-  await page.getByPlaceholder("john@example.com").fill(email);
+  // The console sign-in: /login opens the Member workspace only.
+  await page.goto("/login/admin");
+  await page.getByPlaceholder("name@company.com").fill(email);
   await page.getByPlaceholder("Enter your password").fill("Password123!");
-  await page.getByRole("button", { name: "Sign In", exact: true }).click();
+  await page.getByRole("button", { name: "Log In", exact: true }).click();
   await expect(page).toHaveURL(/\/admin$/, { timeout: 60_000 });
 }
 
@@ -104,7 +105,8 @@ test.describe("switching accounts in one tab", () => {
     await expect(page.getByText(ACME_MEMBER).first()).toBeVisible({ timeout: 30_000 });
 
     await page.getByRole("button", { name: /log out/i }).first().click();
-    await expect(page).toHaveURL(/\/login/, { timeout: 30_000 });
+    // Signing out of a console returns to the console sign-in, not /login.
+    await expect(page).toHaveURL(/\/login\/admin$/, { timeout: 30_000 });
 
     await signInAs(page, "globex", GLOBEX_MEMBER);
     await page.goto("/admin/users");

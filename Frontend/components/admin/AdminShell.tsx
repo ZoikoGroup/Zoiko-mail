@@ -4,6 +4,7 @@ import { SHOW_COMING_SOON } from "@/lib/feature-flags";
 import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import Image from "next/image";
+import { BrandLogo } from "@/components/brand/BrandLogo";
 import { usePathname, useRouter } from "next/navigation";
 import { Menu, X } from "lucide-react";
 import { ProfileMenu } from "@/components/shell/ProfileMenu";
@@ -207,23 +208,7 @@ function Rail({ onNavigate }: { onNavigate?: () => void }) {
         aria-label="Zoiko Mail — Admin workspace"
         className="flex items-center px-4 py-4 outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
       >
-        <Image
-          src="/zoiko-wordmark.png"
-          alt="Zoiko Mail"
-          width={185}
-          height={24}
-          priority
-          className="h-6 w-auto dark:hidden"
-        />
-        <Image
-          src="/zoiko-wordmark-dark.png"
-          alt=""
-          aria-hidden
-          width={185}
-          height={24}
-          priority
-          className="hidden h-6 w-auto dark:block"
-        />
+        <BrandLogo size="h-5" className="text-[13px]" priority />
       </Link>
 
       <nav className="flex-1 space-y-3 overflow-y-auto px-2 pb-4" aria-label="Admin sections">

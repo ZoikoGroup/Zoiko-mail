@@ -1,20 +1,35 @@
 "use client";
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { FaArrowRight, FaEnvelope, FaUser } from "react-icons/fa";
+import { ArrowRight } from "lucide-react";
 
 import { ApiError } from "@/lib/api-client";
 import { clearSignOutNotice, peekSignOutNotice } from "@/lib/auth-storage";
-import { useLogin, useGoogleLogin } from "@/lib/auth-hooks";
+import { useLogin, useGoogleLogin, useMicrosoftLogin } from "@/lib/auth-hooks";
+import { CONSOLE_SIGN_IN_PATH, MEMBER_SIGN_IN_PATH } from "@/lib/member-sign-in";
 
 import {
-  AuthBrand,
   FormInput,
   PasswordInput,
   GoogleSignInButton,
+  MicrosoftSignInButton,
 } from "@/components/auth";
 
+/**
+ * Which sign-in this form is.
+ *
+ * - "member" (/login): every method asks for the Member workspace, and the
+ *   server answers with a Member session or a refusal. Never a console.
+ * - "console" (/login/admin): Owners, Admins and Zoiko staff. Every method
+ *   asks for a console: the Owner, Admin or Support console the account's
+ *   role and mailbox allow (behind MFA), or the staff console, or a refusal.
+ *   Never the Member workspace.
+ */
+export type LoginAudience = "member" | "console";
+
 interface LoginFormProps {
+  audience: LoginAudience;
+  /** Switches the card to the Register tab, in place. */
   onRegister: () => void;
   onForgotPassword: () => void;
 }
@@ -24,14 +39,37 @@ type FormErrors = {
   password?: string;
 };
 
+const COPY: Record<LoginAudience, { title: string; subtitle: string }> = {
+  member: {
+    title: "Welcome back!",
+    subtitle: "Sign in to your Zoiko Mail mailbox.",
+  },
+  console: {
+    title: "Admin console",
+    subtitle: "Sign in as a workspace owner, admin or Zoiko staff.",
+  },
+};
+
 export default function LoginForm({
+  audience,
   onRegister,
   onForgotPassword,
 }: LoginFormProps) {
+  const memberOnly = audience === "member";
+  // Sent with every way of signing in, so the server opens only what this
+  // page may open.
+  const workspace = memberOnly ? ("MEMBER" as const) : ("CONSOLE" as const);
+  const copy = COPY[audience];
   const loginMutation = useLogin();
   const googleLoginMutation = useGoogleLogin();
+  const microsoftLoginMutation = useMicrosoftLogin();
 
+  // "Remember me for 30 days": unticked keeps the standard 7-day session.
+  // Sent with every way of signing in on this form, not only the password.
   const [rememberMe, setRememberMe] = useState(false);
+  // Failures on Microsoft's side, before our API is involved (a blocked
+  // popup, a failed code exchange).
+  const [providerError, setProviderError] = useState<string | null>(null);
 
   const [formData, setFormData] = useState({
     email: "",
@@ -89,12 +127,27 @@ export default function LoginForm({
     if (!validate()) return;
 
     dismissSignOutNotice();
+    resetOtherAttempts("password");
     loginMutation.mutate({
       email: formData.email,
       password: formData.password,
       tenantId:
         formData.tenantId || undefined,
+      ...(workspace ? { workspace } : {}),
+      ...(rememberMe ? { rememberMe: true } : {}),
     });
+  };
+
+  /**
+   * One error region for the whole form: starting a new attempt clears what
+   * the previous method left behind, so a stale Google error cannot sit above
+   * a password attempt that is still in flight.
+   */
+  const resetOtherAttempts = (method: "password" | "google" | "microsoft") => {
+    setProviderError(null);
+    if (method !== "password") loginMutation.reset();
+    if (method !== "google") googleLoginMutation.reset();
+    if (method !== "microsoft") microsoftLoginMutation.reset();
   };
 
   // Why the previous session ended, when it ended for a reason worth hearing:
@@ -118,16 +171,17 @@ export default function LoginForm({
     setSignOutNotice(null);
   };
 
+  const describe = (error: unknown) =>
+    error instanceof ApiError ? error.message : error ? "Something went wrong." : null;
+
   const errorMessage =
-    loginMutation.error instanceof ApiError
-      ? loginMutation.error.message
-      : loginMutation.error
-        ? "Something went wrong."
-        : googleLoginMutation.error instanceof ApiError
-          ? googleLoginMutation.error.message
-          : googleLoginMutation.error
-            ? "Something went wrong."
-            : null;
+    describe(loginMutation.error) ??
+    describe(googleLoginMutation.error) ??
+    describe(microsoftLoginMutation.error) ??
+    providerError;
+
+  const busy =
+    loginMutation.isPending || googleLoginMutation.isPending || microsoftLoginMutation.isPending;
 
   return (
     <>
@@ -135,104 +189,72 @@ export default function LoginForm({
           HEADER
       ================================================= */}
 
-      <div className="mb-5 text-center">
-        <AuthBrand compact />
-
-        <h2 className="mt-4 text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
-          Welcome Back
-        </h2>
-
-        <p className="mt-2 text-sm leading-6 text-slate-500 dark:text-slate-400">
-          Sign in to continue to your
-          Zoiko Mail workspace.
+      <header>
+        <h1 className="text-[2.25rem] font-extrabold leading-[1.1] tracking-[-0.03em] text-[#0b1f4b] [font-family:var(--font-auth-display),system-ui,sans-serif] sm:text-[2.75rem] xl:text-[3.05rem] xl:tracking-[-0.025em] dark:text-white">
+          {copy.title}
+        </h1>
+        <p className="mt-2.5 text-base text-[#5a6782] sm:text-lg xl:text-[19px] dark:text-slate-400">
+          {copy.subtitle}
         </p>
-      </div>
+      </header>
 
-      <div className="mt-3">
-        {/* The hook owns the destination: a Google sign-in lands in the
-            user's own workspace, not in whichever console their role would
-            otherwise open. */}
-        <GoogleSignInButton
-          onSuccess={(idToken) => {
-            dismissSignOutNotice();
-            googleLoginMutation.mutate({ idToken });
-          }}
-          disabled={loginMutation.isPending || googleLoginMutation.isPending}
-        />
-        {/* Google failures surface through `errorMessage` below, alongside
-            password failures, so the form has one error region rather than
-            two that can disagree. */}
-      </div>
-
-      <div className="relative my-4">
-        <div className="absolute inset-0 flex items-center">
-          <div className="w-full border-t border-slate-200 dark:border-slate-700" />
-        </div>
-
-        <div className="relative flex justify-center">
-          <span className="bg-white px-4 text-sm text-slate-500 dark:bg-slate-900 dark:text-slate-400">
-            OR
-          </span>
-        </div>
-      </div>
-
-      <form
-        onSubmit={onSubmit}
-        className="space-y-3"
-      >
+      <form onSubmit={onSubmit} noValidate className="mt-7 space-y-5 sm:mt-9 xl:mt-10">
         <FormInput
-          label="Email Address"
+          appearance="refined"
+          label="Email address"
           type="email"
-          placeholder="john@example.com"
-          icon={FaEnvelope}
+          autoComplete="username"
+          inputMode="email"
+          placeholder="name@company.com"
           value={formData.email}
-          onChange={(e) =>
-            handleChange(
-              "email",
-              e.target.value
-            )
-          }
+          onChange={(e) => handleChange("email", e.target.value)}
           error={errors.email}
         />
 
         <PasswordInput
+          appearance="refined"
           label="Password"
+          autoComplete="current-password"
           placeholder="Enter your password"
           value={formData.password}
-          onChange={(e) =>
-            handleChange(
-              "password",
-              e.target.value
-            )
-          }
+          onChange={(e) => handleChange("password", e.target.value)}
           error={errors.password}
         />
 
         <div className="flex items-center justify-between gap-4">
-          <label className="flex cursor-pointer items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
-            <input
-              type="checkbox"
-              checked={rememberMe}
-              onChange={(e) =>
-                setRememberMe(e.target.checked)
-              }
-              className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-            />
-
-            <span>Remember me</span>
+          <label className="flex cursor-pointer select-none items-center gap-3 text-[15px] text-[#1d2a47] dark:text-slate-300">
+            {/* Drawn rather than native: the native box ignores the theme
+                and rendered as a white square on the dark card. */}
+            <span className="relative flex h-[22px] w-[22px] shrink-0">
+              <input
+                type="checkbox"
+                checked={rememberMe}
+                onChange={(e) => setRememberMe(e.target.checked)}
+                className="peer h-full w-full cursor-pointer appearance-none rounded-[5px] border border-[#c3ccdb] bg-white transition-colors checked:border-[#1a68d4] checked:bg-[#1a68d4] hover:border-[#9fb0c9] focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-[#1a68d4]/25 dark:border-slate-600 dark:bg-[#0b1530] dark:checked:border-[#2f7bea] dark:checked:bg-[#2f7bea]"
+              />
+              <svg
+                viewBox="0 0 16 16"
+                fill="none"
+                aria-hidden
+                className="pointer-events-none absolute inset-0 m-auto h-3.5 w-3.5 text-white opacity-0 transition-opacity peer-checked:opacity-100"
+              >
+                <path d="M3.5 8.5 6.5 11.5 12.5 4.5" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </span>
+            <span>Remember me for 30 days</span>
           </label>
 
           <button
             type="button"
             onClick={onForgotPassword}
-            className="text-sm font-semibold text-blue-600 transition hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
+            className="rounded text-[15px] text-[#1a68d4] transition hover:text-[#1453ad] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1a68d4]/40 dark:text-[#7cb0ff] dark:hover:text-[#a3c8ff]"
           >
             Forgot password?
           </button>
         </div>
 
         {errorMessage && (
-          <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
+          <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300">
             {errorMessage}
           </div>
         )}
@@ -241,7 +263,7 @@ export default function LoginForm({
             time. Styled as information so it does not read as a failure, and
             hidden as soon as the user has a real error to look at. */}
         {!errorMessage && signOutNotice && (
-          <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-600 dark:border-slate-700 dark:bg-slate-900/60 dark:text-slate-300">
+          <div role="status" className="rounded-lg border border-[#dbe5f5] bg-[#f3f7fd] px-4 py-3 text-sm text-[#33415e] dark:border-slate-700 dark:bg-white/[0.03] dark:text-slate-300">
             {signOutNotice}
           </div>
         )}
@@ -252,71 +274,89 @@ export default function LoginForm({
 
         <button
           type="submit"
-          disabled={loginMutation.isPending || googleLoginMutation.isPending}
-          className="flex h-[52px] w-full items-center justify-center gap-3 rounded-xl bg-blue-600 text-[15px] font-semibold text-white shadow-lg shadow-blue-600/25 transition-all duration-300 hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+          disabled={busy}
+          aria-busy={loginMutation.isPending}
+          className="flex h-[52px] w-full items-center justify-center gap-2.5 rounded-lg bg-[#1a68d4] text-[17px] font-semibold text-white shadow-[0_10px_22px_-10px_rgba(26,104,212,0.75)] transition-[background-color,box-shadow,transform] duration-150 hover:bg-[#1659bb] hover:shadow-[0_14px_26px_-10px_rgba(26,104,212,0.8)] focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-[#1a68d4]/35 focus-visible:ring-offset-2 active:translate-y-px disabled:cursor-not-allowed disabled:opacity-60 disabled:shadow-none sm:h-[58px] sm:text-lg xl:text-[19px] dark:bg-[#2f7bea] dark:hover:bg-[#3d87f2] dark:focus-visible:ring-offset-[#0e1a38]"
         >
-          {loginMutation.isPending
-            ? "Signing In..."
-            : "Sign In"}
-          {!loginMutation.isPending && <FaArrowRight className="h-3.5 w-3.5" aria-hidden />}
+          {loginMutation.isPending && (
+            <span aria-hidden className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" />
+          )}
+          {loginMutation.isPending ? "Signing in…" : "Log In"}
         </button>
-
-        {/* The dedicated Member sign-in: same account and password, but it
-            always opens the Member workspace (webmail) whatever the role. */}
-        <Link
-          href="/login/member"
-          className="group flex items-center gap-4 rounded-xl border border-slate-200 bg-white px-5 py-3.5 transition hover:border-blue-300 hover:bg-blue-50/50 dark:border-slate-700 dark:bg-slate-900 dark:hover:border-blue-700 dark:hover:bg-slate-800"
-        >
-          <FaUser className="h-5 w-5 shrink-0 text-blue-600 dark:text-blue-400" aria-hidden />
-          <span className="flex-1 text-left">
-            <span className="block text-sm font-semibold text-slate-900 dark:text-white">
-              Login as Member/User
-            </span>
-            <span className="block text-sm text-slate-500 dark:text-slate-400">
-              Go straight to your mailbox
-            </span>
-          </span>
-          <FaArrowRight className="h-3.5 w-3.5 text-slate-500 transition group-hover:translate-x-0.5 group-hover:text-blue-600" aria-hidden />
-        </Link>
       </form>
+
+      {/* =====================================================
+          Other ways in
+      ====================================================== */}
+
+      <div className="mb-6 mt-8 flex items-center gap-4 sm:mb-8 sm:mt-10" role="presentation">
+        <span className="h-px flex-1 bg-[#e3e7ee] dark:bg-white/10" />
+        <span className="text-sm text-[#5a6782] sm:text-[15px] dark:text-slate-400">or continue with</span>
+        <span className="h-px flex-1 bg-[#e3e7ee] dark:bg-white/10" />
+      </div>
+
+      {/* Provider failures surface through `errorMessage` above, alongside
+          password failures, so the form has one error region rather than two
+          that can disagree. Each hook owns the destination, and on the Member
+          page each asks for the Member workspace exactly as the password
+          does, so no way in can reach a console from here. */}
+      <div className="space-y-3.5">
+        {/* Works once an Entra app is registered (NEXT_PUBLIC_MICROSOFT_CLIENT_ID). */}
+        <MicrosoftSignInButton
+          onSuccess={(idToken) => {
+            dismissSignOutNotice();
+            resetOtherAttempts("microsoft");
+            microsoftLoginMutation.mutate({ idToken, rememberMe, workspace });
+          }}
+          onError={(message) => {
+            resetOtherAttempts("microsoft");
+            setProviderError(message);
+          }}
+          disabled={busy}
+        />
+        <GoogleSignInButton
+          appearance="row"
+          onSuccess={(idToken) => {
+            dismissSignOutNotice();
+            resetOtherAttempts("google");
+            googleLoginMutation.mutate({ idToken, rememberMe, workspace });
+          }}
+          disabled={busy}
+        />
+      </div>
 
       {/* =====================================================
           Register Link
       ====================================================== */}
-      <div className="text-center mt-3">
-        <p className="text-sm text-slate-600 dark:text-slate-400">
-          Don&apos;t have an account?{" "}
-          <button
-            type="button"
-            onClick={onRegister}
-            className="font-semibold text-blue-600 transition-colors hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
-          >
-            Create one
-          </button>
-        </p>
-      </div>
+      {/* Switches the card to the Register tab in place: no navigation. */}
+      <p className="mt-7 text-center text-[15px] text-[#1d2a47] sm:mt-8 sm:text-base dark:text-slate-300">
+        New to Zoiko Mail?{" "}
+        <button type="button" onClick={onRegister} className={TEXT_LINK}>
+          Register
+        </button>
+      </p>
 
-      {/* =====================================================
-          Terms
-      ====================================================== */}
-
-      <div className="text-center text-xs leading-6 text-slate-500 dark:text-slate-500 mt-2">
-        By continuing you agree to our{" "}
+      {/* The other sign-in, set apart below a hairline: a quiet pointer, not
+          a fourth way in, so it never competes with the form above. */}
+      <div className="mt-6 border-t border-[#eef1f6] pt-5 text-center sm:mt-7 dark:border-white/[0.07]">
         <Link
-          href="/terms"
-          className="font-medium text-blue-600 hover:underline dark:text-blue-400"
+          href={memberOnly ? CONSOLE_SIGN_IN_PATH : MEMBER_SIGN_IN_PATH}
+          // Wraps as two centred lines on narrow screens, never mid-phrase:
+          // the question, then the action with its arrow.
+          className="group inline-flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1 rounded text-sm text-[#5a6782] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1a68d4]/40 dark:text-slate-400"
         >
-          Terms of Service
-        </Link>{" "}
-        and{" "}
-        <Link
-          href="/privacy"
-          className="font-medium text-blue-600 hover:underline dark:text-blue-400"
-        >
-          Privacy Policy
+          <span>{memberOnly ? "Owner, admin or Zoiko staff?" : "Just need your mailbox?"}</span>
+          {/* Not laid out between flex items; keeps the accessible name
+              "… staff? Admin console sign-in" rather than run together. */}{" "}
+          <span className="inline-flex items-center gap-1.5 whitespace-nowrap font-medium text-[#1d2a47] transition-colors group-hover:text-[#1a68d4] dark:text-slate-200 dark:group-hover:text-[#7cb0ff]">
+            {memberOnly ? "Admin console sign-in" : "Member sign-in"}
+            <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" strokeWidth={2.2} aria-hidden />
+          </span>
         </Link>
-        .
       </div>
     </>
   );
 }
+
+const TEXT_LINK =
+  "rounded font-semibold text-[#1a68d4] transition-colors hover:text-[#1453ad] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1a68d4]/40 dark:text-[#7cb0ff] dark:hover:text-[#a3c8ff]";

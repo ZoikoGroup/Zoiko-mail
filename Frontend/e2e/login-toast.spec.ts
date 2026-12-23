@@ -4,8 +4,9 @@ import { useRealWorkspace, signIn, signInStaff, answerMfa } from "./real-harness
 /**
  * The "Login Successful" toast (components/ui/Toast.tsx, raised by
  * routeAuthState in lib/auth-hooks.ts), against the real API and database:
- * every workspace's real sign-in, the Owner's through the workspace picker
- * and every staff one through its second factor.
+ * every workspace's real sign-in — the Member one on /login, the consoles on
+ * /login/admin — the Owner's through the workspace picker and every staff one
+ * through its second factor.
  */
 
 const getFixture = useRealWorkspace({ staff: true });
@@ -102,8 +103,10 @@ async function expectLoginToast(page: Page, workspacePath: RegExp) {
   expect(life, `on the page for ${Math.round(life)}ms`).toBeLessThanOrEqual(2_700);
 }
 
-test("member: a successful sign-in shows one toast below the mail header", async ({ browser }) => {
+test("member: a successful sign-in on /login shows one toast below the mail header", async ({ browser }) => {
   const f = getFixture();
+  // Through the Member sign-in (/login), which asks for the Member workspace;
+  // the real API answers with a session whose workspace is MEMBER.
   const { page } = await signIn(browser, f.recipient.address, f.password, recordToasts);
   await expectLoginToast(page, /\/mail/);
   await expect(page.getByRole("navigation", { name: "Workspace sections" })).toBeVisible();
@@ -112,15 +115,15 @@ test("member: a successful sign-in shows one toast below the mail header", async
 test("member: a wrong password shows no toast", async ({ browser }) => {
   const f = getFixture();
   const page = await (await browser.newContext()).newPage();
-  await page.goto("/login/member");
-  await page.getByPlaceholder("john@example.com").fill(f.recipient.address);
-  await page.getByPlaceholder("Enter your password").fill(`${f.password}-wrong`);
+  await page.goto("/login");
+  await page.getByLabel("Email address").fill(f.recipient.address);
+  await page.getByLabel("Password", { exact: true }).fill(`${f.password}-wrong`);
   const answered = page.waitForResponse((r) => r.url().includes("/auth/login"), { timeout: 120_000 });
-  await page.getByRole("button", { name: "Sign In to Member Workspace" }).click();
+  await page.getByRole("button", { name: "Log In", exact: true }).click();
   expect((await answered).status()).toBeGreaterThanOrEqual(400);
   await page.waitForTimeout(2000);
   await expect(loginToast(page)).toHaveCount(0);
-  await expect(page).toHaveURL(/\/login\/member/);
+  await expect(page).toHaveURL(/\/login$/);
 });
 
 test("admin: no toast at the second-factor step, then one once the code is accepted", async ({ browser }) => {
@@ -129,10 +132,11 @@ test("admin: no toast at the second-factor step, then one once the code is accep
   const context = await browser.newContext();
   await recordToasts(context);
   const page = await context.newPage();
-  await page.goto("/login");
-  await page.getByPlaceholder("john@example.com").fill(account.email);
-  await page.getByPlaceholder("Enter your password").fill(f.password);
-  await page.getByRole("button", { name: "Sign In", exact: true }).click();
+  // Consoles sign in on the console sign-in; /login opens only the Member workspace.
+  await page.goto("/login/admin");
+  await page.getByLabel("Email address").fill(account.email);
+  await page.getByLabel("Password", { exact: true }).fill(f.password);
+  await page.getByRole("button", { name: "Log In", exact: true }).click();
   // The password is right but there is no session yet: nothing to announce.
   await expect(page).toHaveURL(/\/verify-mfa/, { timeout: 120_000 });
   await page.waitForTimeout(1500);

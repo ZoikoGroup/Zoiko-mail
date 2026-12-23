@@ -37,6 +37,11 @@ services:
       # Without this the container falls back to env.ts's default of false and
       # POST /auth/google answers 403, which reads like a broken button.
       FLAG_GOOGLE_LOGIN_ENABLED: ${FLAG_GOOGLE_LOGIN_ENABLED:-false}
+      # Microsoft as an identity provider ("Continue with Microsoft"). Needs an
+      # Entra single-page-application registration; off by default.
+      MICROSOFT_SIGNIN_CLIENT_ID: ${MICROSOFT_SIGNIN_CLIENT_ID:-}
+      MICROSOFT_SIGNIN_ALLOWED_TENANTS: ${MICROSOFT_SIGNIN_ALLOWED_TENANTS:-}
+      FLAG_MICROSOFT_LOGIN_ENABLED: ${FLAG_MICROSOFT_LOGIN_ENABLED:-false}
       ATTACHMENT_STORAGE_PATH: /app/storage/attachments
       EXPORT_STORAGE_PATH: /app/storage/exports
       TRUST_PROXY: ${TRUST_PROXY:-1}

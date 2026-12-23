@@ -67,10 +67,11 @@ async function signInAsSupport(page: Page): Promise<void> {
     )
   );
 
-  await page.goto("/login");
-  await page.getByPlaceholder("john@example.com").fill(session.user.email);
+  // The console sign-in: /login opens the Member workspace only.
+  await page.goto("/login/admin");
+  await page.getByPlaceholder("name@company.com").fill(session.user.email);
   await page.getByPlaceholder("Enter your password").fill("Password123!");
-  await page.getByRole("button", { name: "Sign In", exact: true }).click();
+  await page.getByRole("button", { name: "Log In", exact: true }).click();
   await expect(page).toHaveURL(/\/support$/, { timeout: 60_000 });
 }
 

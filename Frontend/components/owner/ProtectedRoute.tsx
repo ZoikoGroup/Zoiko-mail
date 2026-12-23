@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { isLoggedIn } from "@/lib/auth-storage";
+import { signInPath } from "@/lib/member-sign-in";
 import { useMe } from "@/lib/auth-hooks";
 import type { MeResponse } from "@/lib/auth-api";
 import { AccessDenied } from "@/components/ui/AccessDenied";
@@ -28,7 +29,7 @@ export function ProtectedRoute({ allowedRoles = ["OWNER", "ADMIN"], children }: 
   useEffect(() => {
     setMounted(true);
     if (!isLoggedIn()) {
-      router.replace("/login");
+      router.replace(signInPath(window.location.pathname));
     }
   }, [router]);
 

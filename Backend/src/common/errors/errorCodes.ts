@@ -66,6 +66,18 @@ export const ErrorCodes = {
   // since removed from this person's mailbox. The client signs out with the
   // message rather than retrying, because a refresh would be refused too.
   WORKSPACE_ACCESS_NOT_ASSIGNED: "WORKSPACE_ACCESS_NOT_ASSIGNED",
+  // A Member sign-in (the main /login page) refused because the account may
+  // not open the Member workspace: no membership, a mailbox whose Workspace
+  // Access setting excludes Member, or a Zoiko staff account. Distinct from
+  // WORKSPACE_ACCESS_NOT_ASSIGNED, which ends a live session; this one is a
+  // sign-in that never started, so the client just shows the message.
+  MEMBER_ACCESS_DENIED: "MEMBER_ACCESS_DENIED",
+  // The console counterpart: an admin-console sign-in (/login/admin) refused
+  // because the account may not open an Owner, Admin or Support console (a
+  // Member-only seat, or a console an admin unticked on the person's mailbox).
+  // That page never falls back to the Member workspace; the message points
+  // the person at the Member sign-in instead.
+  CONSOLE_ACCESS_DENIED: "CONSOLE_ACCESS_DENIED",
   // The database could not be reached or the connection pool was exhausted.
   // Temporary by nature, so a 503 the client can retry rather than a 500.
   DATABASE_UNAVAILABLE: "DATABASE_UNAVAILABLE",

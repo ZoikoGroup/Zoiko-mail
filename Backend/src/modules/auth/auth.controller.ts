@@ -141,6 +141,12 @@ export const loginWithGoogle = asyncHandler(async (req: Request, res: Response) 
   respondWithGoogleAuthState(req, res, result);
 });
 
+// Same response shape as Google, so the client handles both identically.
+export const loginWithMicrosoft = asyncHandler(async (req: Request, res: Response) => {
+  const result = await authService.loginWithMicrosoft(req.body, getRequestContext(req));
+  respondWithGoogleAuthState(req, res, result);
+});
+
 export const refresh = asyncHandler(async (req: Request, res: Response) => {
   const result = await authService.refresh(req.body, getRequestContext(req));
   sendSuccess(res, 200, result, req.requestId);
