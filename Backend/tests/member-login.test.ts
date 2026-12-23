@@ -1,23 +1,48 @@
-import { describe, expect, it } from "vitest";
-import type { MembershipRole } from "@prisma/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { AppUserStatus, MembershipRole, PlatformRole } from "@prisma/client";
 import request from "supertest";
 import { createApp } from "../src/app.js";
 import { prisma } from "../src/config/prisma.js";
 import { hashPassword } from "../src/common/utils/password.js";
-import { authHeader, registerUser, stepUpHeader, throughMfa } from "./helpers.js";
+import { authHeader, platformSignIn, registerUser, stepUpHeader, throughMfa } from "./helpers.js";
 import { verifyPassword } from "../src/common/utils/password.js";
+import type { GoogleProfile } from "../src/modules/auth/google.verifier.js";
+
+/**
+ * Google's ID-token check, stubbed only while a test names the profile Google
+ * would vouch for: a real token can only come from Google's consent screen.
+ * With no profile set the real verifier runs, so a request that only needs to
+ * get past schema validation still meets Google's own refusal.
+ */
+const google = vi.hoisted(() => ({ profile: null as GoogleProfile | null }));
+vi.mock("../src/modules/auth/google.verifier.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/modules/auth/google.verifier.js")>();
+  return {
+    ...actual,
+    verifyGoogleIdToken: async (credential: string) => google.profile ?? actual.verifyGoogleIdToken(credential),
+  };
+});
 
 const app = createApp();
 
 /**
  * The Member sign-in and the console gate.
  *
- * The Member login opens the Member workspace for anyone, whatever their role,
- * and the session acts as a member. The standard login opens the role's own
+ * The Member login (the main /login page: password, Google or Microsoft, sent
+ * with `workspace: "MEMBER"`) opens the Member workspace and nothing else, and
+ * only for an account with Member access: a personal mailbox whose Workspace
+ * Access setting lists Member, or no personal mailbox yet (it is created with
+ * Member on first use). Everyone else — a mailbox an admin assigned only to
+ * Admin or Support, Zoiko staff, an account in no workspace — is refused with
+ * MEMBER_ACCESS_DENIED before any token is minted; it never falls back to a
+ * console. The session it opens acts as a member, whatever the role.
+ *
+ * The console login (/login/admin, no `workspace`) opens the role's own
  * console only when the admin's Workspace Access setting on the person's
  * mailbox lists it — with two safeguards: an Owner always reaches Owner, and a
- * person without a personal mailbox falls back to their role. The Member
- * sign-in is one plain /login/member for everyone; there is no per-mailbox link.
+ * person without a personal mailbox falls back to their role. Otherwise it
+ * opens the Member workspace if that is allowed, and refuses if neither is.
+ * There is no per-mailbox sign-in link.
  */
 
 const PASSWORD = "Password123!";
@@ -88,6 +113,67 @@ async function signIn(
 }
 
 const me = (token: string) => request(app).get("/api/v1/auth/me").set(authHeader(token));
+
+/** An account outside any workspace: Zoiko staff, or someone never invited. */
+async function account(
+  prefix: string,
+  extras: { platformRole?: PlatformRole; status?: AppUserStatus; emailVerifiedAt?: Date | null } = {}
+) {
+  const email = `${unique(prefix)}@zoiko.test`;
+  await prisma.appUser.create({
+    data: {
+      email,
+      displayName: prefix,
+      passwordHash: await hashPassword(PASSWORD),
+      status: "ACTIVE",
+      emailVerifiedAt: new Date(),
+      ...extras,
+    },
+  });
+  return email;
+}
+
+/** Add an existing person to another owner's workspace, optionally with a personal mailbox there. */
+async function joinAnother(
+  owner: Awaited<ReturnType<typeof ownerOf>>,
+  email: string,
+  role: MembershipRole,
+  mailboxWorkspaces?: MembershipRole[]
+) {
+  const added = await request(app)
+    .post("/api/v1/membership/members")
+    .set(authHeader(owner.accessToken))
+    .send({ email, role })
+    .expect(201);
+  const membershipId = added.body.data.id as string;
+  if (mailboxWorkspaces) {
+    await prisma.mailbox.create({
+      data: { tenantId: owner.tenantId, membershipId, address: `${unique("mbx")}@zoiko.test`, workspaces: mailboxWorkspaces },
+    });
+  }
+  return membershipId;
+}
+
+/** A password sign-in from the Member login page, unasserted. */
+const memberLogin = (email: string, extras: Record<string, unknown> = {}) =>
+  request(app).post("/api/v1/auth/login").send({ email, password: PASSWORD, workspace: "MEMBER", ...extras });
+
+/** Sessions (refresh-token rows) ever issued to this account. */
+const sessionsOf = (email: string) => prisma.refreshToken.count({ where: { user: { email } } });
+
+/**
+ * The Member login refuses `email` with MEMBER_ACCESS_DENIED for `reason`,
+ * and the refusal hands out nothing: no tokens in the body, no new session row.
+ */
+async function refusedAtMemberLogin(email: string, reason: string) {
+  const before = await sessionsOf(email);
+  const refused = await memberLogin(email).expect(403);
+  expect(refused.body.error.code).toBe("MEMBER_ACCESS_DENIED");
+  expect(refused.body.error.details.reason).toBe(reason);
+  expect(refused.body.data).toBeUndefined();
+  expect(await sessionsOf(email)).toBe(before);
+  return refused;
+}
 
 describe("Member login", () => {
   it("opens the Member workspace for an Admin whose mailbox is assigned to Admin, acting as a member", async () => {
@@ -160,6 +246,210 @@ describe("Member login", () => {
     const data = (await throughMfa(app, picked)).body.data;
     expect(data.state).toBe("SIGNED_IN");
     expect((data.session ?? data).workspace).toBe("MEMBER");
+  });
+});
+
+/**
+ * Who the Member login turns away, and what the same account still gets on
+ * the console login, which this change leaves alone.
+ */
+describe("Member access on the Member login", () => {
+  it("refuses an account whose mailbox is not assigned to Member, and leaves its console open", async () => {
+    const owner = await ownerOf("ma-nomember");
+    const admin = await person(owner, "ADMIN", ["ADMIN"]);
+    const support = await person(owner, "SUPPORT", ["SUPPORT"]);
+
+    // Credentials are right, but neither mailbox lists Member: refused, never
+    // routed to the Admin or Support console instead.
+    await refusedAtMemberLogin(admin.email, "no_member_access");
+    await refusedAtMemberLogin(support.email, "no_member_access");
+
+    // The console login is unchanged: each opens the console assigned to it.
+    expect((await signIn(admin.email)).workspace).toBe("ADMIN");
+    expect((await signIn(support.email)).workspace).toBe("SUPPORT");
+  });
+
+  it("refuses Zoiko staff, who keep the staff console", async () => {
+    const staff = await account("ma-staff", { platformRole: "SUPPORT" });
+
+    await refusedAtMemberLogin(staff, "staff");
+
+    // platformSignIn throws unless the console login still lands on STAFF_CONSOLE.
+    expect(await platformSignIn(app, staff, PASSWORD)).toBeTruthy();
+  });
+
+  it("refuses an account in no workspace, or one that never finished registering", async () => {
+    const loner = await account("ma-loner");
+    const unverified = await account("ma-unverified", { status: "PENDING_VERIFICATION", emailVerifiedAt: null });
+
+    // Both would otherwise be sent on to create a workspace, which is the
+    // Owner console rather than the Member workspace.
+    await refusedAtMemberLogin(loner, "no_workspace");
+    await refusedAtMemberLogin(unverified, "no_workspace");
+
+    // The console login still offers those next steps.
+    const created = await request(app).post("/api/v1/auth/login").send({ email: loner, password: PASSWORD }).expect(200);
+    expect(created.body.data.state).toBe("NO_WORKSPACE");
+    expect(created.body.data.pendingToken).toBeTruthy();
+    const verify = await request(app).post("/api/v1/auth/login").send({ email: unverified, password: PASSWORD }).expect(200);
+    expect(verify.body.data.state).toBe("EMAIL_VERIFICATION_REQUIRED");
+  });
+
+  it("opens the one workspace that allows Member when the person belongs to several", async () => {
+    const allowed = await ownerOf("ma-multi-a");
+    const member = await person(allowed, "MEMBER", ["MEMBER"]);
+    const excluded = await ownerOf("ma-multi-b");
+    await joinAnother(excluded, member.email, "MEMBER", ["SUPPORT"]);
+
+    // Only one workspace qualifies, so there is nothing to choose.
+    const signedIn = await memberLogin(member.email).expect(200);
+    expect(signedIn.body.data.state).toBe("SIGNED_IN");
+    expect(signedIn.body.data.tenant.id).toBe(allowed.tenantId);
+    expect(signedIn.body.data.session.workspace).toBe("MEMBER");
+
+    // The console login still asks, offering both.
+    const consoleLogin = await request(app)
+      .post("/api/v1/auth/login")
+      .send({ email: member.email, password: PASSWORD })
+      .expect(200);
+    expect(consoleLogin.body.data.state).toBe("WORKSPACE_SELECTION");
+    const offered = (consoleLogin.body.data.workspaces as Array<{ id: string }>).map((w) => w.id).sort();
+    expect(offered).toEqual([allowed.tenantId, excluded.tenantId].sort());
+  });
+
+  it("offers only workspaces that allow Member, and picking another opens nothing", async () => {
+    const allowed = await ownerOf("ma-pick-a");
+    const member = await person(allowed, "MEMBER", ["MEMBER"]);
+    const excluded = await ownerOf("ma-pick-b");
+    await joinAnother(excluded, member.email, "MEMBER", ["ADMIN"]);
+    // No personal mailbox here yet: Member access by default.
+    const noMailbox = await ownerOf("ma-pick-c");
+    await joinAnother(noMailbox, member.email, "MEMBER");
+
+    const first = await memberLogin(member.email).expect(200);
+    expect(first.body.data.state).toBe("WORKSPACE_SELECTION");
+    const offered = (first.body.data.workspaces as Array<{ id: string }>).map((w) => w.id).sort();
+    expect(offered).toEqual([allowed.tenantId, noMailbox.tenantId].sort());
+
+    // Naming the excluded workspace anyway (a hand-made request) is not a way in.
+    const forced = await request(app)
+      .post("/api/v1/auth/select-workspace")
+      .send({ selectionToken: first.body.data.selectionToken, tenantId: excluded.tenantId })
+      .expect(200);
+    expect(forced.body.data.state).toBe("WORKSPACE_SELECTION");
+    expect((forced.body.data.workspaces as Array<{ id: string }>).map((w) => w.id)).not.toContain(excluded.tenantId);
+    expect(await prisma.refreshToken.count({ where: { tenantId: excluded.tenantId } })).toBe(0);
+
+    const picked = await request(app)
+      .post("/api/v1/auth/select-workspace")
+      .send({ selectionToken: forced.body.data.selectionToken, tenantId: allowed.tenantId })
+      .expect(200);
+    expect(picked.body.data.state).toBe("SIGNED_IN");
+    expect(picked.body.data.session.workspace).toBe("MEMBER");
+    expect(picked.body.data.session.tenant.id).toBe(allowed.tenantId);
+  });
+
+  it("ends a Member session when Member is unticked, refuses to refresh it, and leaves the console open", async () => {
+    const owner = await ownerOf("ma-revoke");
+    const admin = await person(owner, "ADMIN", ["MEMBER", "ADMIN"]);
+    const session = await signIn(admin.email, { workspace: "MEMBER" });
+    expect(session.workspace).toBe("MEMBER");
+    await request(app).get("/api/v1/mail").set(authHeader(session.accessToken)).expect(200);
+
+    await request(app)
+      .put(`/api/v1/mail/admin/mailboxes/${admin.mailbox!.id}/workspaces`)
+      .set(authHeader(owner.accessToken))
+      .send({ workspaces: ["ADMIN"] })
+      .expect(200);
+
+    // The live session is refused on its next request, with a message that
+    // does not promise a Member workspace to fall back to.
+    const refused = await request(app).get("/api/v1/mail").set(authHeader(session.accessToken)).expect(403);
+    expect(refused.body.error.code).toBe("WORKSPACE_ACCESS_NOT_ASSIGNED");
+    expect(refused.body.error.details.workspace).toBe("MEMBER");
+    expect(refused.body.error.message).toMatch(/access to the Member workspace was removed/);
+
+    const refresh = await request(app)
+      .post("/api/v1/auth/refresh")
+      .send({ refreshToken: session.refreshToken })
+      .expect(403);
+    expect(refresh.body.error.code).toBe("WORKSPACE_ACCESS_NOT_ASSIGNED");
+
+    // Signing in again on the Member login is refused; the console still opens.
+    await refusedAtMemberLogin(admin.email, "no_member_access");
+    expect((await signIn(admin.email)).workspace).toBe("ADMIN");
+  });
+
+  /** An invitation, and a password the invitee chose (the setup link or a reset does this for real). */
+  async function invitation(owner: Awaited<ReturnType<typeof ownerOf>>, role: MembershipRole) {
+    const email = `${unique(`invited-${role.toLowerCase()}`)}@zoiko.test`;
+    const created = await request(app)
+      .post("/api/v1/membership/invitations")
+      .set(authHeader(owner.accessToken))
+      .send({ email, role })
+      .expect(201);
+    await prisma.appUser.update({ where: { email }, data: { passwordHash: await hashPassword(PASSWORD) } });
+    return { email, membershipId: created.body.data.membership.id as string };
+  }
+
+  /** The pending token the Member login hands an invitee, for the acceptance screen. */
+  async function pendingInvitation(email: string) {
+    const pending = await memberLogin(email).expect(200);
+    expect(pending.body.data.state).toBe("INVITATION_PENDING");
+    return pending.body.data.pendingToken as string;
+  }
+
+  it("accepts an invitation from the Member login but withholds the session when the mailbox excludes Member", async () => {
+    const owner = await ownerOf("ma-join-refused");
+    const invited = await invitation(owner, "MEMBER");
+    await prisma.mailbox.create({
+      data: {
+        tenantId: owner.tenantId,
+        membershipId: invited.membershipId,
+        address: `${unique("mbx")}@zoiko.test`,
+        workspaces: ["SUPPORT"],
+      },
+    });
+    const pendingToken = await pendingInvitation(invited.email);
+
+    const refused = await request(app)
+      .post("/api/v1/auth/join-workspace")
+      .set(authHeader(pendingToken))
+      .send({ membershipId: invited.membershipId, workspace: "MEMBER" })
+      .expect(403);
+    expect(refused.body.error.code).toBe("MEMBER_ACCESS_DENIED");
+
+    // The invitation is accepted all the same; only the session is withheld.
+    const membership = await prisma.tenantMembership.findUniqueOrThrow({
+      where: { id: invited.membershipId },
+      select: { status: true },
+    });
+    expect(membership.status).toBe("ACTIVE");
+    expect(await sessionsOf(invited.email)).toBe(0);
+
+    // Once an admin ticks Member, the Member login opens it.
+    await prisma.mailbox.update({
+      where: { membershipId: invited.membershipId },
+      data: { workspaces: ["MEMBER", "SUPPORT"] },
+    });
+    expect((await signIn(invited.email, { workspace: "MEMBER" })).workspace).toBe("MEMBER");
+  });
+
+  it("joins an invited Admin from the Member login in the Member workspace, not the console", async () => {
+    const owner = await ownerOf("ma-join-admin");
+    const invited = await invitation(owner, "ADMIN");
+    const pendingToken = await pendingInvitation(invited.email);
+
+    const joined = await request(app)
+      .post("/api/v1/auth/join-workspace")
+      .set(authHeader(pendingToken))
+      .send({ membershipId: invited.membershipId, workspace: "MEMBER" })
+      .expect(201);
+    // No second factor (a Member session owes none) and no Admin console.
+    expect(joined.body.data.state).toBe("SIGNED_IN");
+    expect(joined.body.data.session.workspace).toBe("MEMBER");
+    const who = await me(joined.body.data.session.accessToken).expect(200);
+    expect(who.body.data.membership.role).toBe("MEMBER");
   });
 });
 
@@ -379,16 +669,21 @@ describe("signing in with a mailbox address", () => {
     const data = (await throughMfa(app, standard)).body.data;
     expect((data.session ?? data).workspace).toBe("MEMBER");
 
-    // A member whose mailbox is not assigned to Member signs in, but the mail
-    // routes refuse the mailbox there.
+    // A member whose mailbox is not assigned to Member. This used to sign in
+    // and be refused only by the mail routes (MAILBOX_NOT_IN_WORKSPACE). The
+    // Member login now requires Member access, so it is refused at sign-in,
+    // by address as by account email, and no session is issued at all.
     const member = await person(owner, "MEMBER", ["SUPPORT"]);
     const memberAddress = (await prisma.mailbox.findUniqueOrThrow({ where: { id: member.mailbox!.id } })).address;
-    const session = await login(memberAddress, PASSWORD, { workspace: "MEMBER" }).expect(200);
-    const refused = await request(app)
-      .get("/api/v1/mail")
-      .set(authHeader(session.body.data.accessToken))
-      .expect(403);
-    expect(refused.body.error.code).toBe("MAILBOX_NOT_IN_WORKSPACE");
+    const refused = await login(memberAddress, PASSWORD, { workspace: "MEMBER" }).expect(403);
+    expect(refused.body.error.code).toBe("MEMBER_ACCESS_DENIED");
+    expect(await sessionsOf(member.email)).toBe(0);
+
+    // Nor does the console login fall back to Member for them any more: the
+    // role's console (Member) is not assigned either, so it opens nothing.
+    const viaConsole = await login(memberAddress, PASSWORD).expect(403);
+    expect(viaConsole.body.error.code).toBe("WORKSPACE_ACCESS_NOT_ASSIGNED");
+    expect(await sessionsOf(member.email)).toBe(0);
   });
 
   it("refuses an address owned by different people in different workspaces", async () => {
@@ -433,8 +728,9 @@ describe("signing in with a mailbox address", () => {
 });
 
 /**
- * The Member login is email and password only. The second factor stays on
- * every sign-in that opens a privileged console.
+ * The Member login asks for no second factor: the session it opens acts as a
+ * member. The second factor stays on every sign-in that opens a privileged
+ * console.
  */
 describe("second factor", () => {
   const login = (email: string, extras: Record<string, unknown> = {}) =>
@@ -466,19 +762,75 @@ describe("second factor", () => {
   });
 });
 
-/** The Member login is email and password only; Google stays on the standard sign-in. */
+/**
+ * Google on the Member login. It used to be refused there outright (the
+ * Member workspace was email and password only, decision of 14 Oct 2026);
+ * since 22 Dec 2026 the main sign-in page is Member-only with Google on it, so
+ * a Google sign-in asking for MEMBER is held to the same Member-access rule as
+ * a password one, and never opens a console.
+ */
 describe("Google sign-in", () => {
-  it("refuses a Google sign-in that asks for the Member workspace", async () => {
-    const refused = await request(app)
-      .post("/api/v1/auth/google")
-      .send({ idToken: "any-id-token", workspace: "MEMBER" })
-      .expect(400);
-    expect(JSON.stringify(refused.body)).toMatch(/not available for the Member workspace/);
+  afterEach(() => {
+    google.profile = null;
+  });
+
+  const googleLogin = (extras: Record<string, unknown> = {}) =>
+    request(app).post("/api/v1/auth/google").send({ idToken: "stubbed", ...extras });
+
+  const vouchFor = (email: string): GoogleProfile =>
+    (google.profile = { providerUserId: unique("google-sub"), email, displayName: "Google Person", avatarUrl: null });
+
+  it("opens the Member workspace for an account with Member access, acting as a member", async () => {
+    const owner = await ownerOf("g-member");
+    const admin = await person(owner, "ADMIN", ["MEMBER", "ADMIN"]);
+    vouchFor(admin.email);
+
+    const res = await googleLogin({ workspace: "MEMBER" }).expect(200);
+    // No second factor, as on the password Member login, and never the console.
+    expect(res.body.data.state).toBe("SIGNED_IN");
+    expect(res.body.data.session.workspace).toBe("MEMBER");
+    expect(res.body.data.tenant.id).toBe(owner.tenantId);
+    const who = await me(res.body.data.accessToken).expect(200);
+    expect(who.body.data.membership.role).toBe("MEMBER");
+    await request(app).get("/api/v1/mail/admin/mailboxes").set(authHeader(res.body.data.accessToken)).expect(403);
+  });
+
+  it("refuses a Google address with no Zoiko Mail account, and creates none", async () => {
+    const email = `${unique("g-stranger")}@zoiko.test`;
+    const profile = vouchFor(email);
+
+    const refused = await googleLogin({ workspace: "MEMBER" }).expect(403);
+    expect(refused.body.error.code).toBe("MEMBER_ACCESS_DENIED");
+    expect(refused.body.error.details.reason).toBe("no_account");
+    expect(await prisma.appUser.count({ where: { email } })).toBe(0);
+    expect(await prisma.userIdentity.count({ where: { providerUserId: profile.providerUserId } })).toBe(0);
+
+    // The console sign-in still creates the account, as before, and sends it
+    // on to create a workspace.
+    const created = await googleLogin().expect(200);
+    expect(created.body.data.state).toBe("NO_WORKSPACE");
+    expect(await prisma.appUser.count({ where: { email } })).toBe(1);
+  });
+
+  it("refuses a Google sign-in whose mailbox is not assigned to Member", async () => {
+    const owner = await ownerOf("g-nomember");
+    const support = await person(owner, "SUPPORT", ["SUPPORT"]);
+    vouchFor(support.email);
+
+    const refused = await googleLogin({ workspace: "MEMBER" }).expect(403);
+    expect(refused.body.error.code).toBe("MEMBER_ACCESS_DENIED");
+    expect(refused.body.error.details.reason).toBe("no_member_access");
+    expect(await sessionsOf(support.email)).toBe(0);
+  });
+
+  it("accepts only MEMBER as a requested workspace", async () => {
+    await googleLogin({ workspace: "ADMIN" }).expect(400);
+    await googleLogin({ workspace: "OWNER" }).expect(400);
   });
 
   it("still accepts an ordinary Google sign-in request past validation", async () => {
-    // A fake token fails Google's verification, but not this schema: the
-    // standard sign-in's Google path is untouched.
+    // No profile is stubbed, so the real verifier refuses this fake token,
+    // but not this schema: the console sign-in's Google path is untouched.
     const response = await request(app).post("/api/v1/auth/google").send({ idToken: "any-id-token" });
     expect(response.status).not.toBe(400);
   });

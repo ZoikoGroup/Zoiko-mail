@@ -47,6 +47,7 @@ import TicketsPage, { TableSkeleton } from "@/components/support/TicketsPage";
 import { Spinner } from "@/components/ui/Spinner";
 import { ThemeToggle } from "@/components/theme/ThemeToggle";
 import { BrandLoader } from "@/components/ui/BrandLoader";
+import { CONSOLE_SIGN_IN_PATH } from "@/lib/member-sign-in";
 import { AccessDenied } from "@/components/ui/AccessDenied";
 import {
   AlarmClock,
@@ -1429,7 +1430,7 @@ export default function PlatformConsole() {
     (async () => {
       if (cancelled) return;
       if (!isLoggedIn()) {
-        router.replace("/login");
+        router.replace(CONSOLE_SIGN_IN_PATH);
         return;
       }
       loadOverview();
@@ -1457,7 +1458,7 @@ export default function PlatformConsole() {
 
     setSignOutNotice(workspaceDenialNotice("SUPPORT", me.workspace));
     clearTokens();
-    router.replace("/login");
+    router.replace(CONSOLE_SIGN_IN_PATH);
   }, [isPlatform, me, meLoading, router]);
 
   const openTenant = useCallback((tenantId: string) => {

@@ -4,12 +4,14 @@ import { useCallback, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import {
+  TOKENS_CHANGED_EVENT,
   clearTokens,
   getPlatformToken,
   isLoggedIn,
   setSignOutNotice,
 } from "@/lib/auth-storage";
 import { useMe, useLogout } from "@/lib/auth-hooks";
+import { MEMBER_SIGN_IN_PATH } from "@/lib/member-sign-in";
 import type { MeResponse } from "@/lib/auth-api";
 import { workspaceDenialNotice } from "@/lib/workspace";
 import { useSSE, useSSEStatus, type SSEEvent } from "@/lib/sse-client";
@@ -46,7 +48,7 @@ export type MemberShellStatus =
  */
 export function useMemberShell() {
   const router = useRouter();
-  const { data, isLoading: meLoading } = useMe();
+  const { data, isLoading: meLoading, error: meError } = useMe();
   const me = data as MeResponse | undefined;
   const logout = useLogout();
   const qc = useQueryClient();
@@ -150,10 +152,25 @@ export function useMemberShell() {
     if (sseStatus === "down") void qc.invalidateQueries({ queryKey: ["mail"] });
   }, [sseStatus, qc]);
 
-  // Auth guard for every page that uses either shell.
+  // Auth guard for every page that uses either shell: on mount, and again
+  // whenever this tab's tokens change. The api client clears them when the
+  // server ends the session (revoked, or Member access removed by an admin:
+  // 403 WORKSPACE_ACCESS_NOT_ASSIGNED) and stores the reason to show on the
+  // sign-in page; checking only on mount left the shell on its loader.
   useEffect(() => {
-    if (!isLoggedIn()) router.replace("/login");
+    const check = () => {
+      if (!isLoggedIn()) router.replace(MEMBER_SIGN_IN_PATH);
+    };
+    check();
+    window.addEventListener(TOKENS_CHANGED_EVENT, check);
+    return () => window.removeEventListener(TOKENS_CHANGED_EVENT, check);
   }, [router]);
+
+  // The identity could not be established at all: nothing to render from.
+  // The api client has already stored any explanation it had.
+  useEffect(() => {
+    if (meError && !getPlatformToken()) router.replace(MEMBER_SIGN_IN_PATH);
+  }, [meError, router]);
 
   // Staff-token guard: a user with a platform token (staff) has no tenant
   // membership, so useMe() will never resolve here and the loading gate
@@ -175,7 +192,7 @@ export function useMemberShell() {
 
     setSignOutNotice(workspaceDenialNotice(MEMBER_WORKSPACE, scope));
     clearTokens();
-    router.replace("/login");
+    router.replace(MEMBER_SIGN_IN_PATH);
   }, [me, meLoading, router]);
 
   let status: MemberShellStatus = "loading";

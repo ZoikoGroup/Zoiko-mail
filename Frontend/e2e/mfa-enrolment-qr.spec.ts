@@ -43,10 +43,11 @@ async function openEnrolment(page: import("@playwright/test").Page) {
     route.fulfill(json({ secret: SECRET, uri: URI }))
   );
 
-  await page.goto("/login");
-  await page.getByPlaceholder("john@example.com").fill("owner@acme.test");
+  // The console sign-in: /login opens the Member workspace only.
+  await page.goto("/login/admin");
+  await page.getByPlaceholder("name@company.com").fill("owner@acme.test");
   await page.getByPlaceholder("Enter your password").fill("Password123!");
-  await page.getByRole("button", { name: "Sign In", exact: true }).click();
+  await page.getByRole("button", { name: "Log In", exact: true }).click();
 
   await expect(
     page.getByRole("heading", { name: /Set up two-factor authentication/i })

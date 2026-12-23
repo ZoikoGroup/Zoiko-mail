@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Image from "next/image";
 import VerifyOtpForm from "@/components/auth/forms/VerifyOtpForm";
 import { BrandLoader } from "@/components/ui/BrandLoader";
+import { signInPath } from "@/lib/member-sign-in";
 
 export default function VerifyEmailPage() {
   const router = useRouter();
@@ -19,7 +20,7 @@ export default function VerifyEmailPage() {
     const t = sessionStorage.getItem("zoiko.pending_token");
     const e = sessionStorage.getItem("zoiko.pending_email");
     if (!t || !e) {
-      router.replace("/login");
+      router.replace(signInPath());
       return;
     }
     setToken(t);
@@ -37,12 +38,12 @@ export default function VerifyEmailPage() {
     // login-triggered flow the user still needs to sign in fresh
     // (safer than trying to auto-login from the frontend).
     clearStash();
-    router.replace("/login");
+    router.replace(signInPath());
   };
 
   const handleBack = () => {
     clearStash();
-    router.replace("/login");
+    router.replace(signInPath());
   };
 
   if (!ready || !token || !email) {

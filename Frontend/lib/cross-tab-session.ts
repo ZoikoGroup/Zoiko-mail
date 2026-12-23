@@ -5,6 +5,7 @@ import { useEffect } from "react";
 import { getMe } from "./auth-api";
 import { ACCESS_KEY, PLATFORM_KEY, TOKENS_CHANGED_EVENT, getAccessToken, getPlatformToken, isLoggedIn } from "./auth-storage";
 import { resolveWorkspaceHref } from "./workspace";
+import { signInPath } from "./member-sign-in";
 
 /**
  * Keeps every open tab on the session the browser actually holds.
@@ -85,7 +86,7 @@ export function useCrossTabSession(): void {
     const follow = async () => {
       if (onAccountPage(window.location.pathname)) return;
       if (!isLoggedIn()) {
-        window.location.assign("/login");
+        window.location.assign(signInPath(window.location.pathname));
         return;
       }
       if (getPlatformToken() && !getAccessToken()) {
@@ -101,7 +102,7 @@ export function useCrossTabSession(): void {
         if (sameAccount && (window.location.pathname === target || window.location.pathname.startsWith(`${target}/`))) return;
         window.location.assign(target);
       } catch {
-        window.location.assign("/login");
+        window.location.assign(signInPath(window.location.pathname));
       }
     };
 

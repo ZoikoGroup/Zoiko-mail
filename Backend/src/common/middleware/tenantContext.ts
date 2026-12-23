@@ -3,7 +3,7 @@ import type { MembershipRole } from "@prisma/client";
 import { prisma } from "../../config/prisma.js";
 import { AppError } from "../errors/AppError.js";
 import { ErrorCodes } from "../errors/errorCodes.js";
-import { actingRole, consoleAuthorized } from "../utils/workspaceScope.js";
+import { actingRole, consoleAuthorized, workspaceAccessRemovedMessage } from "../utils/workspaceScope.js";
 import { withCrossTenant, withTenant } from "../../config/tenantScope.js";
 import { sessionState } from "../auth/sessions.js";
 
@@ -142,7 +142,7 @@ export async function tenantContext(
   if (!consoleAuthorized(membership.role, workspace, membership.mailbox?.workspaces ?? null)) {
     next(
       new AppError(
-        "Your access to this workspace was removed by an administrator. Sign in again to continue in the Member workspace.",
+        workspaceAccessRemovedMessage(workspace),
         403,
         ErrorCodes.WORKSPACE_ACCESS_NOT_ASSIGNED,
         { workspace }

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 
 import { AuthLayout, AuthContainer, CreateWorkspaceForm } from "@/components/auth";
 import { BrandLoader } from "@/components/ui/BrandLoader";
+import { signInPath } from "@/lib/member-sign-in";
 
 /**
  * First workspace for an account that has none.
@@ -47,7 +48,7 @@ export default function CreateFirstWorkspacePage() {
 
     const stashed = sessionStorage.getItem("zoiko.workspace_token");
     if (!stashed) {
-      router.replace("/login");
+      router.replace(signInPath());
       return;
     }
 

@@ -1,7 +1,10 @@
 "use client";
 
 import { CSSProperties, ReactNode } from "react";
+import { BrandLogo } from "@/components/brand/BrandLogo";
+import { ThemeSwitcher } from "@/components/theme/ThemeSwitcher";
 import AuthShowcase from "./AuthShowcase";
+import { authBodyFont, authDisplayFont } from "./fonts";
 
 interface AuthLayoutProps {
   children: ReactNode;
@@ -12,24 +15,28 @@ interface AuthLayoutProps {
  * Shared inputs read their focus colour from this variable (teal when unset),
  * so the account page's change-password form is unaffected.
  */
-const AUTH_THEME = { "--auth-focus": "#2563eb" } as CSSProperties;
+const AUTH_THEME = { "--auth-focus": "#1a68d4" } as CSSProperties;
 
 export default function AuthLayout({ children }: AuthLayoutProps) {
   return (
     <main
       style={AUTH_THEME}
-      className="min-h-screen bg-slate-50 transition-colors duration-300 dark:bg-slate-950"
+      className={`${authDisplayFont.variable} ${authBodyFont.variable} min-h-screen bg-[#f2f4f8] text-[#0b1f4b] antialiased [font-family:var(--font-auth-body),system-ui,sans-serif] transition-colors duration-300 dark:bg-[#060d1f] dark:text-slate-100`}
     >
-      {/* minmax(0, …) so the showcase's one-line nav and footer can't widen
-          their column past its share and slide under the form side. */}
-      <div className="grid min-h-screen lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]">
-        {/* LEFT SHOWCASE */}
-
+      {/* minmax(0, …) so neither column can be widened past its share by
+          long content. 52/48 is the design's split. */}
+      <div className="grid min-h-screen lg:grid-cols-[minmax(0,52fr)_minmax(0,48fr)]">
         <AuthShowcase />
 
-        {/* RIGHT FORM AREA */}
-
-        <section className="flex h-screen items-center justify-center overflow-hidden bg-gradient-to-br from-blue-50 via-slate-50 to-sky-100/70 px-6 py-8 sm:px-8 lg:px-10 dark:from-slate-950 dark:via-slate-950 dark:to-slate-900">
+        {/* The form column scrolls on its own on short screens, so the
+            showcase stays put beside it. */}
+        <section className="flex min-h-screen flex-col items-center px-4 py-5 sm:px-8 lg:h-screen lg:overflow-y-auto lg:px-[4.5%] lg:py-3.5">
+          {/* The showcase, and the logo and theme switcher in it, is hidden
+              below lg, so both move above the card. */}
+          <div className="mb-5 mt-1 flex w-full max-w-[590px] items-center justify-between gap-4 px-1 lg:hidden">
+            <BrandLogo size="h-5 sm:h-6" className="text-sm" priority />
+            <ThemeSwitcher />
+          </div>
           {children}
         </section>
       </div>

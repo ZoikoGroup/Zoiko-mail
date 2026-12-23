@@ -7,8 +7,8 @@ import { API_BASE } from "@/lib/config";
 import { useQueryClient } from "@tanstack/react-query";
 import { routeAuthState } from "@/lib/auth-hooks";
 import type { AuthResponse } from "@/lib/auth-api";
-import { resolveWorkspaceHref } from "@/lib/workspace";
 import { setTokens, setPlatformToken, setSignOutNotice } from "@/lib/auth-storage";
+import { getSignInIntent, signInPath, signInRefusal } from "@/lib/member-sign-in";
 import { BrandLoader } from "@/components/ui/BrandLoader";
 
 // Matches the WorkspaceOption shape the backend returns in the login
@@ -42,20 +42,20 @@ export default function SelectWorkspacePage() {
     const t = sessionStorage.getItem("zoiko.selection_token");
     const wRaw = sessionStorage.getItem("zoiko.selection_workspaces");
     if (!t || !wRaw) {
-      router.replace("/login");
+      router.replace(signInPath());
       return;
     }
     try {
       const parsed = JSON.parse(wRaw) as Workspace[];
       if (!Array.isArray(parsed) || parsed.length === 0) {
-        router.replace("/login");
+        router.replace(signInPath());
         return;
       }
       setToken(t);
       setWorkspaces(parsed);
       setReady(true);
     } catch {
-      router.replace("/login");
+      router.replace(signInPath());
     }
   }, [router]);
 
@@ -86,7 +86,7 @@ export default function SelectWorkspacePage() {
                 "That sign-in has already opened a workspace. Sign in again to switch workspace."
             );
             clearStash();
-            router.replace("/login");
+            router.replace(signInPath());
             return;
           }
           setError(json?.error?.message ?? "Failed to select workspace");
@@ -125,7 +125,13 @@ export default function SelectWorkspacePage() {
           return;
         }
 
-        if (data.state === "SIGNED_IN") {
+        // A pick its sign-in page may not open (a console from /login, the
+        // Member workspace from /login/admin) is never stored; routeAuthState
+        // below revokes it and returns to that page.
+        const refused = signInRefusal(data as AuthResponse) !== null;
+        if (refused) {
+          // Nothing to store.
+        } else if (data.state === "SIGNED_IN") {
           // The session is nested; older callers read it off the top level and
           // stored nothing.
           const session = data.session ?? data;
@@ -148,7 +154,7 @@ export default function SelectWorkspacePage() {
 
   const handleCancel = useCallback(() => {
     clearStash();
-    router.replace("/login");
+    router.replace(signInPath());
   }, [clearStash, router]);
 
   const handleAcceptInvitation = useCallback(
@@ -175,30 +181,42 @@ export default function SelectWorkspacePage() {
           throw new Error("This invitation can no longer be accepted here.");
         }
 
+        // The join opens what the sign-in page may open, or is refused.
+        const intent = getSignInIntent();
         const joinRes = await fetch(`${API_BASE}/auth/join-workspace`, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
             Authorization: `Bearer ${inviteState.pendingToken}`,
           },
-          body: JSON.stringify({ membershipId: ws.membershipId }),
+          body: JSON.stringify({
+            membershipId: ws.membershipId,
+            ...(intent ? { workspace: intent } : {}),
+          }),
         });
         const joinJson = await joinRes.json();
         if (!joinRes.ok || !joinJson.success) {
           throw new Error(joinJson?.error?.message ?? "Failed to accept invitation");
         }
-        const session = joinJson.data;
-        if (session.accessToken) {
-          setTokens(session.accessToken, session.refreshToken);
+        // { state, session } — the session is nested, never on the top level,
+        // and the state may be a second-factor challenge for an Admin seat.
+        const joined = joinJson.data as AuthResponse & {
+          session?: { accessToken?: string; refreshToken?: string };
+        };
+        const joinRefused = signInRefusal(joined) !== null;
+        if (!joinRefused && joined.state === "SIGNED_IN" && joined.session?.accessToken) {
+          setTokens(joined.session.accessToken, joined.session.refreshToken);
         }
         clearStash();
-        router.replace(resolveWorkspaceHref(session.membership?.role));
+        // Lands on the workspace the server bound the session to (and applies
+        // the Member-only rule), not on the role.
+        routeAuthState(joined, router, { queryClient });
       } catch (e: any) {
         setError(e?.message || "Failed to accept invitation");
         setAcceptingId(null);
       }
     },
-    [token, acceptingId, clearStash, router]
+    [token, acceptingId, clearStash, router, queryClient]
   );
 
   // No shell is on screen here, so both waits are the full-screen loader: the

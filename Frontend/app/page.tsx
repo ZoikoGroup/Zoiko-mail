@@ -10,6 +10,7 @@ import { useActions } from "@/lib/actions-hooks";
 import { isLoggedIn, clearTokens } from "@/lib/auth-storage";
 import type { MeResponse } from "@/lib/auth-api";
 import { MEMBER_NAV, sectionsFor } from "@/lib/nav";
+import { signInPath } from "@/lib/member-sign-in";
 
 export default function DashboardPage() {
   const router = useRouter();
@@ -20,7 +21,7 @@ export default function DashboardPage() {
   useEffect(() => {
     const checkAuth = () => {
       if (!isLoggedIn()) {
-        router.replace("/login");
+        router.replace(signInPath());
       }
     };
     checkAuth();
@@ -38,7 +39,7 @@ export default function DashboardPage() {
         apiError?.status === 0
       ) {
         clearTokens();
-        router.replace("/login");
+        router.replace(signInPath());
       }
     }
   }, [isError, error, router]);

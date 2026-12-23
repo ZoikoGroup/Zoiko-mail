@@ -7,6 +7,7 @@ import { useState } from "react";
 import {
   login,
   googleLogin,
+  microsoftLogin,
   register,
   logout,
   logoutAll,
@@ -38,11 +39,28 @@ import {
   type ForgotPasswordInput,
   type ResetPasswordInput,
 } from "./auth-api";
-import { getPlatformToken, isLoggedIn, setSignOutNotice } from "./auth-storage";
-import { AuthResponse } from "./auth-api";
+import {
+  clearPlatformToken,
+  clearTokens,
+  getPlatformToken,
+  isLoggedIn,
+  setSignOutNotice,
+} from "./auth-storage";
+import { AuthResponse, discardIssuedSession } from "./auth-api";
 import type { AppRouterInstance } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import { resolveWorkspaceHref } from "./workspace";
+import {
+  CONSOLE_SIGN_IN_PATH,
+  MEMBER_SIGN_IN_PATH,
+  getSignInIntent,
+  sessionWorkspace,
+  signInPath,
+  signInRefusal,
+  type SignInIntent,
+} from "./member-sign-in";
 import { toast } from "@/components/ui/Toast";
+
+export { sessionWorkspace };
 
 // Server state (the logged-in user) lives in TanStack Query, keyed by ['me'].
 export function useMe() {
@@ -68,21 +86,6 @@ export function useMe() {
  * this dispatch for one differing line — is what let the two paths drift
  * before, sending Google sign-ins to a dead end on NO_WORKSPACE.
  */
-/**
- * The workspace a session was opened for, as the server reported it.
- *
- * Two response shapes have to be read: /auth/login flattens the session onto
- * the top level, while /auth/select-workspace returns the state verbatim with
- * the session one level down. The string check disambiguates a genuine name
- * collision — on suspended states `workspace` is an object describing the
- * tenant, not a scope.
- */
-export function sessionWorkspace(data: AuthResponse): string | undefined {
-  const nested = (data as { session?: { workspace?: unknown } }).session?.workspace;
-  if (typeof nested === "string") return nested;
-  return typeof data.workspace === "string" ? data.workspace : undefined;
-}
-
 /**
  * Where a sign-in lands — and the point at which the previous account's data
  * stops existing in this tab.
@@ -110,6 +113,22 @@ export function routeAuthState(
 ): void {
   // Before routing, so nothing renders between the clear and the navigation.
   opts?.queryClient?.clear();
+
+  // A sign-in ends in what its page may open, or back on that page: the
+  // Member workspace from /login, an Owner, Admin, Support or staff console
+  // from /login/admin. This is the step every later route of the flow passes
+  // through (the workspace picker, the second factor, an invitation), so a
+  // session the page may not open is dropped here and never routed to,
+  // whatever the caller stored first.
+  const refusal = signInRefusal(data);
+  if (refusal) {
+    clearTokens();
+    clearPlatformToken();
+    void discardIssuedSession(data);
+    setSignOutNotice(refusal);
+    router.replace(getSignInIntent() === "CONSOLE" ? CONSOLE_SIGN_IN_PATH : MEMBER_SIGN_IN_PATH);
+    return;
+  }
 
   let href: string;
 
@@ -182,7 +201,7 @@ export function routeAuthState(
     }
     href = "/create-workspace";
   } else {
-    href = "/login";
+    href = signInPath();
   }
 
   if (data.state === "STAFF_CONSOLE" || data.state === "SIGNED_IN") announceSignIn();
@@ -199,6 +218,17 @@ export function routeAuthState(
  */
 function announceSignIn(): void {
   toast.show({ id: "login-success", type: "success", title: "Login Successful", duration: 2000 });
+}
+
+/**
+ * What a Google or Microsoft sign-in sends. `workspace: "MEMBER"` comes from
+ * the Member sign-in page and gets a Member session or a refusal; anything
+ * else is the admin sign-in, which gets a console or a refusal.
+ */
+interface ProviderLoginVariables {
+  idToken: string;
+  rememberMe?: boolean;
+  workspace?: SignInIntent;
 }
 
 export function useLogin() {
@@ -236,7 +266,8 @@ export function useGoogleLogin() {
   const router = useRouter();
 
   return useMutation({
-    mutationFn: ({ idToken }: { idToken: string }) => googleLogin(idToken),
+    mutationFn: ({ idToken, rememberMe, workspace }: ProviderLoginVariables) =>
+      googleLogin(idToken, rememberMe, workspace),
 
     onSuccess: async (data) => {
       // clear(), not invalidate(["me"]): invalidating one key leaves every
@@ -246,10 +277,28 @@ export function useGoogleLogin() {
   });
 }
 
-export function useRegister() {
+/**
+ * Microsoft sign-in. The same contract as Google: the server resolves the
+ * account and its console, and routeAuthState follows what it returns.
+ */
+export function useMicrosoftLogin() {
+  const qc = useQueryClient();
+  const router = useRouter();
+
+  return useMutation({
+    mutationFn: ({ idToken, rememberMe, workspace }: ProviderLoginVariables) =>
+      microsoftLogin(idToken, rememberMe, workspace),
+    onSuccess: async (data) => {
+      routeAuthState(data, router, { queryClient: qc });
+    },
+  });
+}
+
+/** `intent`: the page the Register tab is on (see register in auth-api). */
+export function useRegister(intent: SignInIntent = "CONSOLE") {
   return useMutation({
     mutationFn: (input: RegisterInput) =>
-      register(input),
+      register(input, intent),
   });
 }
 
@@ -334,22 +383,27 @@ export function useJoinWorkspace() {
     mutationFn: (input: JoinWorkspaceInput) => joinWorkspace(input),
 
     onSuccess: async (data) => {
-      await qc.invalidateQueries({
-        queryKey: ["me"],
-      });
-
       // An invitation can be to an Admin or Owner seat, which AC-002 gates the
-      // same way a sign-in is gated.
+      // same way a sign-in is gated, so every state goes through
+      // routeAuthState. A session lands on the workspace the server bound it
+      // to, as a sign-in does: an invited Admin whose mailbox is Member-only
+      // joins in Member, and routing on the role sent them to /admin, whose
+      // guard signed them straight out. routeAuthState also clears the cache
+      // and applies the Member-only rule when the flow began at /login.
+      const auth = data as unknown as AuthResponse;
       const state = (data as { state?: string }).state;
-      if (state && state !== "SIGNED_IN") {
-        routeAuthState(data as unknown as AuthResponse, router, { queryClient: qc });
-        return;
-      }
-
-      const session = (data as { session?: { membership?: { role?: string } } }).session;
-      router.replace(
-        resolveWorkspaceHref(session?.membership?.role ?? data.membership?.role)
-      );
+      routeAuthState(auth, router, {
+        queryClient: qc,
+        ...(state && state !== "SIGNED_IN"
+          ? {}
+          : {
+              signedInHref: resolveWorkspaceHref(
+                sessionWorkspace(auth) ??
+                  (data as { session?: { membership?: { role?: string } } }).session?.membership?.role ??
+                  data.membership?.role
+              ),
+            }),
+      });
     },
   });
 }
@@ -408,14 +462,24 @@ export function useUpdateProfile() {
   });
 }
 
+/**
+ * Signing out returns to the sign-in page the session belongs to: the Member
+ * sign-in from webmail, the console sign-in from an Owner, Admin or staff
+ * console. Read from the page being left, before the cache is cleared.
+ */
+function signOutDestination(): string {
+  return signInPath(typeof window !== "undefined" ? window.location.pathname : null);
+}
+
 export function useLogout() {
   const qc = useQueryClient();
   const router = useRouter();
   return useMutation({
     mutationFn: () => logout(),
     onSettled: () => {
+      const destination = signOutDestination();
       qc.clear();
-      router.replace("/login");
+      router.replace(destination);
     },
   });
 }
@@ -427,8 +491,9 @@ export function useLogoutAll() {
     mutationFn: logoutAll,
 
     onSettled: () => {
+      const destination = signOutDestination();
       qc.clear();
-      router.replace("/login");
+      router.replace(destination);
     },
   });
 }

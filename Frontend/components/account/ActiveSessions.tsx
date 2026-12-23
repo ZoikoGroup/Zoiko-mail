@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Monitor, MonitorSmartphone } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { clearTokens } from "@/lib/auth-storage";
+import { signInPath } from "@/lib/member-sign-in";
 import { fetchMySessions, revokeMySession, type AccountSession } from "@/lib/account-security-api";
 
 /**
@@ -38,7 +39,7 @@ export function ActiveSessionsRow() {
         // This browser's own session: nothing left to show here.
         clearTokens();
         qc.clear();
-        router.replace("/login");
+        router.replace(signInPath(window.location.pathname));
         return;
       }
       void qc.invalidateQueries({ queryKey: QUERY_KEY });

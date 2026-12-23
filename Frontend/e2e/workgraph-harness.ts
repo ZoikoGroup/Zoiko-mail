@@ -79,10 +79,10 @@ export async function openWorkGraph(page: Page, path: string, handle: Handler, {
     }
   );
   await page.setViewportSize(viewport);
-  await page.goto("/login/member");
-  await page.getByPlaceholder("john@example.com").fill("michael@acme.test");
-  await page.getByPlaceholder("Enter your password").fill("Password123!");
-  await page.getByRole("button", { name: "Sign In to Member Workspace" }).click();
+  await page.goto("/login");
+  await page.getByLabel("Email address").fill("michael@acme.test");
+  await page.getByLabel("Password", { exact: true }).fill("Password123!");
+  await page.getByRole("button", { name: "Log In", exact: true }).click();
   await expect(page).toHaveURL(/\/mail$/, { timeout: 60_000 });
   // The first visit to a route can be interrupted while the dev server compiles it.
   try {

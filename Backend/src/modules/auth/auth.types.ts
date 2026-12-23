@@ -5,6 +5,13 @@ export const AuditEventTypes = {
   WORKSPACE_CREATED: "WORKSPACE_CREATED",
   LOGIN_SUCCESS: "LOGIN_SUCCESS",
   LOGIN_FAILED: "LOGIN_FAILED",
+  /**
+   * The password (or provider) was right, but the sign-in may not open what
+   * it asked for: a Member sign-in without Member access, staff at the
+   * Member sign-in, a console the admin withdrew. Not a credential failure,
+   * so it never feeds the failed-login burst alert.
+   */
+  LOGIN_REFUSED: "LOGIN_REFUSED",
   LOGOUT: "LOGOUT",
   REFRESH_TOKEN: "REFRESH_TOKEN",
   REFRESH_TOKEN_REUSE: "REFRESH_TOKEN_REUSE",
@@ -18,6 +25,8 @@ export const AuditEventTypes = {
   IDENTITY_LINKED: "IDENTITY_LINKED",
   GOOGLE_LOGIN_BLOCKED: "GOOGLE_LOGIN_BLOCKED",
   GOOGLE_LOGIN_SUCCESS: "GOOGLE_LOGIN_SUCCESS",
+  USER_REGISTERED_VIA_MICROSOFT: "USER_REGISTERED_VIA_MICROSOFT",
+  MICROSOFT_LOGIN_BLOCKED: "MICROSOFT_LOGIN_BLOCKED",
 } as const;
 
 export const SYSTEM_TENANT_ID = "00000000-0000-4000-8000-000000000000";
@@ -108,4 +117,9 @@ export interface VerifyOtpResponse extends RegisterResponse {
 /** Body of POST /auth/join-workspace (pending-token authenticated). */
 export interface JoinWorkspaceInput {
   membershipId: string;
+  /**
+   * The sign-in page the join continues: MEMBER opens Member or is refused,
+   * CONSOLE opens the role's console or is refused.
+   */
+  workspace?: "MEMBER" | "CONSOLE";
 }

@@ -197,10 +197,10 @@ async function signedIn(page: Page, role: "member" | "manager" = "member", path 
     }
   );
   await page.setViewportSize({ width: 1700, height: 1000 });
-  await page.goto("/login/member");
-  await page.getByPlaceholder("john@example.com").fill("michael@acme.test");
-  await page.getByPlaceholder("Enter your password").fill("Password123!");
-  await page.getByRole("button", { name: "Sign In to Member Workspace" }).click();
+  await page.goto("/login");
+  await page.getByLabel("Email address").fill("michael@acme.test");
+  await page.getByLabel("Password", { exact: true }).fill("Password123!");
+  await page.getByRole("button", { name: "Log In", exact: true }).click();
   await expect(page).toHaveURL(/\/mail$/, { timeout: 60_000 });
   await page.goto(path);
   await expect(page.getByRole("heading", { level: 1, name: "Meeting Templates & Event Presets" })).toBeVisible({ timeout: 60_000 });

@@ -60,15 +60,20 @@ test("an open workspace tab goes to sign-in when another tab signs out", async (
   await other.goto("/login");
   await other.evaluate(() => localStorage.clear());
 
-  await expect(page).toHaveURL(/\/login$/, { timeout: 30_000 });
+  // An Admin tab goes to the console sign-in it came from; /login is the
+  // Member sign-in.
+  await expect(page).toHaveURL(/\/login\/admin$/, { timeout: 30_000 });
 });
 
-test("a tab on the sign-in page is left alone when another tab signs in", async ({ page, context }) => {
-  await page.route(`${API}/**`, (route) => route.fulfill(json({ items: [], count: 0 })));
-  await page.goto("/login");
-  const other = await context.newPage();
-  await other.goto("/login");
-  await other.evaluate((key) => localStorage.setItem(key, "member-token"), ACCESS_KEY);
-  await page.waitForTimeout(1500);
-  await expect(page).toHaveURL(/\/login$/);
-});
+// Both sign-in pages: the Member sign-in and the console sign-in.
+for (const signInPage of ["/login", "/login/admin"]) {
+  test(`a tab on the sign-in page ${signInPage} is left alone when another tab signs in`, async ({ page, context }) => {
+    await page.route(`${API}/**`, (route) => route.fulfill(json({ items: [], count: 0 })));
+    await page.goto(signInPage);
+    const other = await context.newPage();
+    await other.goto("/login");
+    await other.evaluate((key) => localStorage.setItem(key, "member-token"), ACCESS_KEY);
+    await page.waitForTimeout(1500);
+    await expect(page).toHaveURL(new RegExp(`${signInPage}$`));
+  });
+}

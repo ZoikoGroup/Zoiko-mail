@@ -94,10 +94,10 @@ async function stubApi(page: Page, loginToken: string, refreshed: string): Promi
 }
 
 async function signIn(page: Page) {
-  await page.goto("/login/member");
-  await page.getByPlaceholder("john@example.com").fill("management@temveris.com");
-  await page.getByPlaceholder("Enter your password").fill("Password123!");
-  await page.getByRole("button", { name: "Sign In to Member Workspace" }).click();
+  await page.goto("/login");
+  await page.getByLabel("Email address").fill("management@temveris.com");
+  await page.getByLabel("Password", { exact: true }).fill("Password123!");
+  await page.getByRole("button", { name: "Log In", exact: true }).click();
   await expect(page).toHaveURL(/\/mail$/, { timeout: 60_000 });
 }
 

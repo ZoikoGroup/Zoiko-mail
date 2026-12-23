@@ -1,15 +1,26 @@
-import { apiRequest } from "./api-client";
+import { apiRequest, ApiError } from "./api-client";
 import { setTokens, setPlatformToken, clearTokens, getRefreshToken, clearPlatformToken } from "./auth-storage";
+import {
+  consoleSignInRefusal,
+  getSignInIntent,
+  memberSignInRefusal,
+  setSignInIntent,
+  type SignInIntent,
+} from "./member-sign-in";
 
 export interface LoginInput {
   email: string;
   password: string;
   tenantId?: string;
   /**
-   * Set by the Member login only: the session opens the Member workspace
-   * whatever the account's role. The server accepts no other value.
+   * Which sign-in page this is. "MEMBER" (/login) opens the Member workspace
+   * or is refused; anything else is the admin sign-in (/login/admin, and the
+   * staff page), sent as "CONSOLE": an Owner, Admin, Support or staff console,
+   * or a refusal, never the Member workspace.
    */
-  workspace?: "MEMBER";
+  workspace?: SignInIntent;
+  /** "Remember me for 30 days": a 30-day session instead of the default 7. */
+  rememberMe?: boolean;
 }
 
 export interface RegisterInput {
@@ -65,6 +76,11 @@ export interface JoinWorkspaceInput {
   /** Pending-token (Bearer) used to authenticate the request. */
   token: string;
   membershipId: string;
+  /**
+   * Which page the join continues. Filled in automatically from the page the
+   * sign-in or registration started on; callers need not pass it.
+   */
+  workspace?: SignInIntent;
 }
 
 export interface CreateWorkspaceResponse {
@@ -192,13 +208,50 @@ function applyAuthTokens(data: AuthResponse): void {
   if (platformToken) setPlatformToken(platformToken);
 }
 
+/**
+ * Ends a session the server issued but this client refuses to use, without
+ * ever storing it: a best-effort revoke of its refresh token, so it does not
+ * stay live on the server either.
+ */
+export async function discardIssuedSession(data: AuthResponse): Promise<void> {
+  const { refreshToken } = extractTokens(data);
+  if (!refreshToken) return;
+  try {
+    await apiRequest("/auth/logout", { method: "POST", body: { refreshToken }, auth: false });
+  } catch {
+    /* the session is never stored here; the server revoke is a courtesy */
+  }
+}
+
+/**
+ * The client half of the two-page rule (lib/member-sign-in.ts): a Member
+ * sign-in whose answer is anything but a Member session, or an admin-console
+ * sign-in whose answer is a Member session, is refused before a single token
+ * is stored, and the issued session is revoked.
+ */
+async function refuseUnlessAllowed(data: AuthResponse, intent: SignInIntent | null): Promise<void> {
+  if (!intent) return;
+  const refusal = intent === "MEMBER" ? memberSignInRefusal(data) : consoleSignInRefusal(data);
+  if (!refusal) return;
+  await discardIssuedSession(data);
+  throw new ApiError(403, refusal, intent === "MEMBER" ? "MEMBER_ACCESS_DENIED" : "CONSOLE_ACCESS_DENIED");
+}
+
+/** A sign-in is the Member one only when it says so; every other caller is a console page. */
+function intentOf(workspace?: SignInIntent): SignInIntent {
+  return workspace === "MEMBER" ? "MEMBER" : "CONSOLE";
+}
+
 export async function login(input: LoginInput): Promise<AuthResponse> {
+  const intent = intentOf(input.workspace);
   const data = await apiRequest<AuthResponse>("/auth/login", {
     method: "POST",
-    body: input,
+    body: { ...input, workspace: intent },
     auth: false,
   });
-  const { accessToken, refreshToken, platformToken } = extractTokens(data);
+  // Recorded once the server has answered: a refused attempt must not
+  // relabel another flow still in progress in this tab (lib/member-sign-in).
+  setSignInIntent(intent);
 
   // A new login must replace ANY previous session state. Otherwise a stale
   // platform token from a prior staff session disables useMe() for the
@@ -209,28 +262,63 @@ export async function login(input: LoginInput): Promise<AuthResponse> {
   clearTokens();
   clearPlatformToken();
 
-  if (accessToken) setTokens(accessToken, refreshToken);
-  if (platformToken) setPlatformToken(platformToken);
+  await refuseUnlessAllowed(data, intent);
+  applyAuthTokens(data);
   return data;
 }
 
-export async function googleLogin(idToken: string): Promise<AuthResponse> {
-  const data = await apiRequest<AuthResponse>("/auth/google", {
+export async function googleLogin(
+  idToken: string,
+  rememberMe?: boolean,
+  workspace?: SignInIntent
+): Promise<AuthResponse> {
+  return providerLogin("/auth/google", idToken, rememberMe, workspace);
+}
+
+/** "Continue with Microsoft": the ID token from the Microsoft popup (lib/microsoft-auth.ts). */
+export async function microsoftLogin(
+  idToken: string,
+  rememberMe?: boolean,
+  workspace?: SignInIntent
+): Promise<AuthResponse> {
+  return providerLogin("/auth/microsoft", idToken, rememberMe, workspace);
+}
+
+async function providerLogin(
+  path: "/auth/google" | "/auth/microsoft",
+  idToken: string,
+  rememberMe?: boolean,
+  workspace?: SignInIntent
+): Promise<AuthResponse> {
+  const intent = intentOf(workspace);
+  const data = await apiRequest<AuthResponse>(path, {
     method: "POST",
-    body: { idToken },
+    body: {
+      idToken,
+      ...(rememberMe ? { rememberMe: true } : {}),
+      workspace: intent,
+    },
     auth: false,
   });
-  const { accessToken, refreshToken, platformToken } = extractTokens(data);
+  // After the answer, as in login().
+  setSignInIntent(intent);
 
   clearTokens();
   clearPlatformToken();
 
-  if (accessToken) setTokens(accessToken, refreshToken);
-  if (platformToken) setPlatformToken(platformToken);
+  await refuseUnlessAllowed(data, intent);
+  applyAuthTokens(data);
   return data;
 }
 
-export async function register(input: RegisterInput): Promise<AuthResponse> {
+/**
+ * `intent` is the page the Register tab is on. On /login it is MEMBER: the
+ * account joins the workspaces that invited it, in the Member workspace. On
+ * /login/admin it is CONSOLE: it joins as an Owner, Admin or Support seat, or
+ * creates a workspace and becomes its Owner.
+ */
+export async function register(input: RegisterInput, intent: SignInIntent = "CONSOLE"): Promise<AuthResponse> {
+  setSignInIntent(intent);
   const data = await apiRequest<AuthResponse>("/auth/register", {
     method: "POST",
     body: input,
@@ -371,6 +459,9 @@ export async function verifyMfaChallenge(
     body: { code },
     auth: false,
   });
+  // A challenge completes into what its sign-in page may open, or not at
+  // all: checked before anything is stored.
+  await refuseUnlessAllowed(data, getSignInIntent());
   applyAuthTokens(data);
   return data;
 }
@@ -400,6 +491,9 @@ export async function confirmMfaEnrolmentFromChallenge(
       auth: false,
     }
   );
+  // Checked before the session is stored and before the recovery codes are
+  // shown, so a refused session never sits in storage behind that screen.
+  await refuseUnlessAllowed(data.auth, getSignInIntent());
   applyAuthTokens(data.auth);
   return data;
 }
@@ -465,6 +559,10 @@ export async function createWorkspace(
       }
     );
 
+  // Creating a workspace makes this account its Owner: a console flow by
+  // definition, whatever page this tab last signed in from.
+  setSignInIntent("CONSOLE");
+
   // AC-002: creating a workspace makes this account an Admin, so the response
   // may be an MFA enrolment challenge rather than a session. Store whatever
   // tokens it did carry and let the caller route on the state.
@@ -479,6 +577,10 @@ export async function createWorkspace(
 export async function joinWorkspace(
   input: JoinWorkspaceInput
 ): Promise<CreateWorkspaceResponse> {
+  // Accepting an invitation joins in what the flow's sign-in page may open:
+  // Member from /login, a console from /login/admin. The server refuses
+  // anything else, and so does the check below.
+  const intent = input.workspace ?? getSignInIntent();
   const data = await apiRequest<CreateWorkspaceResponse>(
     "/auth/join-workspace",
     {
@@ -490,11 +592,14 @@ export async function joinWorkspace(
 
       body: {
         membershipId: input.membershipId,
+        ...(intent ? { workspace: intent } : {}),
       },
 
       auth: false,
     }
   );
+
+  await refuseUnlessAllowed(data as unknown as AuthResponse, intent);
 
   // The join response is { state, session: { accessToken, ... } } — it is NOT
   // flattened the way /auth/login is, so reading data.accessToken off the top

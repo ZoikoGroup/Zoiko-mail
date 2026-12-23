@@ -20,6 +20,19 @@ export type TokenType = "access" | "refresh" | "pending" | "platform" | "selecti
 export type WorkspaceScope = "OWNER" | "ADMIN" | "MEMBER" | "SUPPORT";
 
 /**
+ * Which sign-in page a sign-in came from, and so which workspaces it may open.
+ *
+ *   MEMBER   the main /login page: the Member workspace, or a refusal;
+ *   CONSOLE  the admin sign-in, /login/admin: the person's Owner, Admin or
+ *            Support console (or the Zoiko staff console), or a refusal. It
+ *            never falls back to the Member workspace.
+ *
+ * Absent (an older client, or a direct API call) keeps the original rule:
+ * the role's console when authorised, otherwise Member.
+ */
+export type SignInIntent = "MEMBER" | "CONSOLE";
+
+/**
  * Proof that the caller re-entered their password just now — Security §5,
  * AC-003, RBAC §2 "fresh step-up authentication required at action time".
  *
@@ -95,6 +108,13 @@ export interface RefreshTokenPayload {
    * carried forward through every rotation.
    */
   sid?: string;
+  /**
+   * "Remember me for 30 days" was ticked at sign-in. Carried so every
+   * rotation renews the session for the same span it was opened for, rather
+   * than a remembered session quietly shrinking back to the standard one on
+   * its first refresh. Absent means the standard lifetime.
+   */
+  remember?: boolean;
   type: "refresh";
   jti: string;
 }
@@ -108,6 +128,12 @@ export interface RefreshTokenPayload {
 export interface PendingTokenPayload {
   sub: string;
   type: "pending";
+  /**
+   * The sign-in page the token came out of (an invitation found there).
+   * Accepting that invitation then opens only what that page may open,
+   * whether or not the client repeats `workspace` on /auth/join-workspace.
+   */
+  workspace?: SignInIntent;
 }
 
 /**
@@ -129,11 +155,13 @@ export interface SelectionTokenPayload {
    */
   jti: string;
   /**
-   * Set when the sign-in came through the Member login, so the workspace
-   * picked afterwards still opens the Member workspace rather than the role's
-   * console.
+   * The sign-in page the selection came from, so the workspace picked
+   * afterwards opens what that page may open: Member from /login, a console
+   * from /login/admin.
    */
-  workspace?: "MEMBER";
+  workspace?: SignInIntent;
+  /** "Remember me" from the sign-in, so the session the pick opens honours it. */
+  remember?: boolean;
 }
 
 /**
@@ -179,6 +207,13 @@ export interface MfaChallengeTokenPayload {
   intent:
     | { kind: "tenant"; tenantId: string; membershipId: string; workspace: WorkspaceScope }
     | { kind: "platform"; platformRole: Exclude<PlatformRole, "NONE"> };
+  /**
+   * "Remember me" from the sign-in, so the session the second factor
+   * completes has the lifetime the person asked for. Inside the signed token
+   * for the same reason the intent is: it cannot be added between the two
+   * requests.
+   */
+  remember?: boolean;
 }
 
 /** Populated on req.auth by `authenticate` — always a tenant-scoped access token. */

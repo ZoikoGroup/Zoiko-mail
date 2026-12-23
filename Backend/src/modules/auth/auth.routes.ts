@@ -23,6 +23,7 @@ import {
   resetPasswordSchema,
   selectWorkspaceSchema,
   googleLoginSchema,
+  microsoftLoginSchema,
 } from "./auth.schema.js";
 import * as authController from "./auth.controller.js";
 import { verifyOtpSchema } from "./otp.schema.js";
@@ -108,6 +109,18 @@ authRouter.post(
   requireFlag("google_login_enabled"),
   validate(googleLoginSchema),
   authController.loginWithGoogle
+);
+
+// "Continue with Microsoft". The browser completes the authorization-code +
+// PKCE exchange with Microsoft itself and posts the resulting ID token here;
+// microsoft.verifier.ts decides whether to believe it. Off until an Entra app
+// is registered (FLAG_MICROSOFT_LOGIN_ENABLED + MICROSOFT_SIGNIN_CLIENT_ID).
+authRouter.post(
+  "/microsoft",
+  loginRateLimit,
+  requireFlag("microsoft_login_enabled"),
+  validate(microsoftLoginSchema),
+  authController.loginWithMicrosoft
 );
 
 authRouter.post("/forgot-password", passwordResetRateLimit, validate(forgotPasswordSchema), authController.forgotPassword);

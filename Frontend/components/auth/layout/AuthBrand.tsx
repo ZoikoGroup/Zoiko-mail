@@ -1,6 +1,7 @@
 "use client";
 
 import Image from "next/image";
+import { BrandLogo } from "@/components/brand/BrandLogo";
 
 interface AuthBrandProps {
   /** Smaller lockup for forms that already have a lot to fit in the card. */
@@ -10,8 +11,8 @@ interface AuthBrandProps {
 /**
  * App icon over the wordmark, at the top of the sign-in card.
  *
- * Two wordmarks: the default is navy ink, which disappears on the dark card,
- * so dark mode swaps in the lifted variant the showcase panel uses.
+ * The wordmark is the original logo in both themes (BrandLogo): never a
+ * recoloured variant or a filter.
  */
 export default function AuthBrand({ compact = false }: AuthBrandProps) {
   const iconSize = compact ? 52 : 72;
@@ -27,22 +28,7 @@ export default function AuthBrand({ compact = false }: AuthBrandProps) {
         alt=""
         priority
       />
-      <Image
-        src="/zoiko-wordmark.png"
-        width={277}
-        height={36}
-        className={`${compact ? "h-6" : "h-7"} w-auto dark:hidden`}
-        alt="Zoiko Mail"
-        priority
-      />
-      <Image
-        src="/zoiko-wordmark-dark.png"
-        width={277}
-        height={36}
-        className={`${compact ? "h-6" : "h-7"} hidden w-auto dark:block`}
-        alt="Zoiko Mail"
-        priority
-      />
+      <BrandLogo size={compact ? "h-5" : "h-6"} className="text-sm" priority />
     </div>
   );
 }

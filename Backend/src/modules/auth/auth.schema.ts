@@ -15,32 +15,58 @@ export const createWorkspaceSchema = z.object({
 });
 
 /**
- * Set only by the Member login. MEMBER is the one value accepted: a sign-in
- * may ask for less than the role's console, never for more, so there is no
- * way to request a privileged console from here.
+ * Which sign-in page the request came from (see SignInIntent).
+ *
+ *   MEMBER   the main /login page: opens the Member workspace or is refused
+ *            (MEMBER_ACCESS_DENIED); never a console.
+ *   CONSOLE  the admin sign-in, /login/admin: opens the role's own Owner,
+ *            Admin or Support console, or the staff console, or is refused
+ *            (CONSOLE_ACCESS_DENIED); never the Member workspace.
+ *
+ * Neither value can raise what a sign-in opens: CONSOLE only ever yields the
+ * console the role and the admin's Workspace Access setting already allow.
  */
-const requestedWorkspace = z.literal("MEMBER").optional();
+const requestedWorkspace = z.enum(["MEMBER", "CONSOLE"]).optional();
+
+/**
+ * "Remember me for 30 days" on the sign-in page. Ticked, the session (refresh
+ * token) lasts JWT_REFRESH_REMEMBER_EXPIRES_IN instead of the default
+ * JWT_REFRESH_EXPIRES_IN. Absent means unticked.
+ */
+const rememberMe = z.boolean().optional();
 
 export const loginSchema = z.object({
   email: z.string().email().transform((value) => value.toLowerCase()),
   password: z.string().min(1),
   tenantId: z.string().uuid().optional(),
   workspace: requestedWorkspace,
+  rememberMe: rememberMe,
 });
 
 /**
  * Google login schema.
  *
- * Google opens the role's console only. The Member workspace is email and
- * password only (decision of 14 Oct 2026), so a Google sign-in asking for it
- * is refused rather than quietly opening some other console instead.
+ * `workspace: "MEMBER"` from the Member sign-in page, absent from the console
+ * sign-in. The Member workspace used to be email-and-password only (decision
+ * of 14 Oct 2026); that was reversed on 22 Dec 2026 when the main sign-in page
+ * became Member-only with Google and Microsoft on it. The same Member-access
+ * check applies whichever way the person proved who they are.
  */
 export const googleLoginSchema = z.object({
   idToken: z.string().min(1),
-  // Absent is the only accepted value.
-  workspace: z
-    .never({ message: "Google sign-in is not available for the Member workspace. Sign in with your email and password." })
-    .optional(),
+  workspace: requestedWorkspace,
+  rememberMe: rememberMe,
+});
+
+/**
+ * Microsoft login schema: the ID token the browser obtained from the
+ * Microsoft identity platform (authorization code + PKCE). Same workspace
+ * rule as Google.
+ */
+export const microsoftLoginSchema = z.object({
+  idToken: z.string().min(1).max(20_000),
+  workspace: requestedWorkspace,
+  rememberMe: rememberMe,
 });
 
 export const refreshSchema = z.object({
@@ -77,6 +103,9 @@ export const selectWorkspaceSchema = z.object({
 // registered (and now email-verified) user, authenticated by pending token.
 export const joinWorkspaceSchema = z.object({
   membershipId: z.string().uuid(),
+  // Set when the join continues a Member sign-in: the joined session opens
+  // the Member workspace or none, never the role's console.
+  workspace: requestedWorkspace,
 });
 
 export type RegisterInput = z.infer<typeof registerSchema>;
@@ -90,6 +119,7 @@ export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;
 export type SelectWorkspaceInput = z.infer<typeof selectWorkspaceSchema>;
 export type JoinWorkspaceInput = z.infer<typeof joinWorkspaceSchema>;
 export type GoogleLoginInput = z.infer<typeof googleLoginSchema>;
+export type MicrosoftLoginInput = z.infer<typeof microsoftLoginSchema>;
 
 /** Re-entering the password for a high-risk action (Security §5, AC-003). */
 export const stepUpSchema = z.object({

@@ -27,6 +27,7 @@ export const FLAGS = [
   "custom_domain_enabled",
   "provider_callbacks_accepting",
   "google_login_enabled",
+  "microsoft_login_enabled",
   "mfa_enforcement_enabled",
 ] as const;
 
@@ -43,6 +44,7 @@ const FLAG_SCOPES: Record<FlagName, ReadonlyArray<keyof FlagScope>> = {
   custom_domain_enabled: ["tenantId"],
   provider_callbacks_accepting: ["provider"],
   google_login_enabled: ["tenantId"],
+  microsoft_login_enabled: ["tenantId"],
   mfa_enforcement_enabled: [],
 };
 
@@ -86,6 +88,8 @@ function globalDefault(name: FlagName): boolean {
       return env.FLAG_PROVIDER_CALLBACKS_ACCEPTING;
     case "google_login_enabled":
       return env.FLAG_GOOGLE_LOGIN_ENABLED;
+    case "microsoft_login_enabled":
+      return env.FLAG_MICROSOFT_LOGIN_ENABLED;
     case "mfa_enforcement_enabled":
       return env.FLAG_MFA_ENFORCEMENT_ENABLED;
   }

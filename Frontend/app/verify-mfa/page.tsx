@@ -12,6 +12,7 @@ import {
 } from "@/lib/auth-api";
 import { useQueryClient } from "@tanstack/react-query";
 import { routeAuthState } from "@/lib/auth-hooks";
+import { signInPath } from "@/lib/member-sign-in";
 import { ApiError } from "@/lib/api-client";
 import { BrandLoader } from "@/components/ui/BrandLoader";
 
@@ -54,7 +55,7 @@ export default function VerifyMfaPage() {
     const stashed = sessionStorage.getItem("zoiko.mfa_token");
     const state = sessionStorage.getItem("zoiko.mfa_state");
     if (!stashed || !state) {
-      router.replace("/login");
+      router.replace(signInPath());
       return;
     }
     setToken(stashed);
@@ -111,7 +112,7 @@ export default function VerifyMfaPage() {
       // only way forward, and saying why avoids a silent bounce.
       clearStash();
       setError("This verification step expired. Sign in again.");
-      setTimeout(() => router.replace("/login"), 1500);
+      setTimeout(() => router.replace(signInPath()), 1500);
       return;
     }
     setError(err instanceof Error ? err.message : "That code was not accepted.");
@@ -157,7 +158,7 @@ export default function VerifyMfaPage() {
     clearStash();
     sessionStorage.removeItem("zoiko.mfa_signed_in");
     if (stored) routeAuthState(JSON.parse(stored), router, { queryClient });
-    else router.replace("/login");
+    else router.replace(signInPath());
   };
 
   // The first render, before the stash is read: identical on server and
@@ -314,7 +315,7 @@ export default function VerifyMfaPage() {
           className="mt-6 w-full text-center text-xs text-slate-500 underline dark:text-slate-400"
           onClick={() => {
             clearStash();
-            router.replace("/login");
+            router.replace(signInPath());
           }}
         >
           Back to sign in

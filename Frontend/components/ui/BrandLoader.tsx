@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import Image from "next/image";
+import { BrandLogo } from "@/components/brand/BrandLogo";
 
 /**
  * One loading sequence can pass through several loaders in a row: the support
@@ -149,17 +150,8 @@ export function BrandLoader({
         </div>
 
         {screen && (
-          <>
-            <Image src="/zoiko-wordmark.png" width={277} height={36} alt="Zoiko Mail" priority className="brand-loader__wordmark dark:hidden" />
-            <Image
-              src="/zoiko-wordmark-dark.png"
-              width={277}
-              height={36}
-              alt="Zoiko Mail"
-              priority
-              className="brand-loader__wordmark hidden dark:block"
-            />
-          </>
+          // The original logo in both themes (BrandLogo), never a recoloured variant.
+          <BrandLogo size="h-[22px]" className="text-sm" priority />
         )}
 
         <div className="brand-loader__track" aria-hidden="true">

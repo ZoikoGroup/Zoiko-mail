@@ -110,9 +110,9 @@ async function openAccount(
   );
 
   await page.goto("/login");
-  await page.getByPlaceholder("john@example.com").fill("member@zoiko.test");
+  await page.getByPlaceholder("name@company.com").fill("member@zoiko.test");
   await page.getByPlaceholder("Enter your password").fill("Password123!");
-  await page.getByRole("button", { name: "Sign In", exact: true }).click();
+  await page.getByRole("button", { name: "Log In", exact: true }).click();
   // A member's home is Mail now; /inbox used to be.
   await expect(page).toHaveURL(/\/mail$/, { timeout: 60_000 });
 

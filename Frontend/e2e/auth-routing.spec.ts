@@ -15,16 +15,30 @@ import { test, expect, type Page } from "@playwright/test";
  * console as a password sign-in. Sign-in is driven through the password form
  * because Google's button is a cross-origin iframe a test cannot click; both
  * paths share routeAuthState.
+ *
+ * There are two sign-in pages. /login is the Member sign-in: it asks for the
+ * Member workspace and refuses anything else (the last block below).
+ * /login/admin is the console sign-in, with role-based routing, the second
+ * factor and registration, so every routing scenario is driven from there.
  */
 
 const API = "**/api/v1";
+
+/** The Member sign-in: opens the Member workspace and nothing else. */
+const MEMBER_SIGN_IN = "/login";
+/** The console sign-in for Owners, Admins and Zoiko staff. */
+const CONSOLE_SIGN_IN = "/login/admin";
+
+const ACCESS_KEY = "zoiko.access_token";
+const PLATFORM_KEY = "zoiko.platform_token";
 
 type Scope = "OWNER" | "ADMIN" | "MEMBER" | "SUPPORT";
 
 const HOME: Record<Scope, string> = {
   OWNER: "/owner",
   ADMIN: "/admin",
-  MEMBER: "/inbox",
+  // Webmail is the member home (WORKSPACE_HREF.MEMBER); /inbox used to be.
+  MEMBER: "/mail",
   SUPPORT: "/support",
 };
 
@@ -120,10 +134,11 @@ async function stubSessionReads(
   });
 }
 
+/** Submits the password form, on whichever sign-in page is open. */
 async function signIn(page: Page) {
-  await page.getByPlaceholder("john@example.com").fill("someone@zoiko.test");
+  await page.getByPlaceholder("name@company.com").fill("someone@zoiko.test");
   await page.getByPlaceholder("Enter your password").fill("Password123!");
-  await page.getByRole("button", { name: "Sign In", exact: true }).click();
+  await page.getByRole("button", { name: "Log In", exact: true }).click();
 }
 
 /** Asserts a destination, and that it is still the destination a moment later. */
@@ -148,9 +163,13 @@ async function settlesOn(page: Page, path: string) {
  * on its own — nothing to do with the guard being tested. A tight timeout
  * made this assertion fail intermittently, and an intermittent security test
  * is worse than none: people learn to re-run it rather than read it.
+ *
+ * `signInPage` is the sign-in the guard owns: a console (/owner, /admin,
+ * /support) returns to the console sign-in, the Member workspace and anything
+ * with no sign-in in progress to the Member sign-in.
  */
-async function expectSentToLogin(page: Page) {
-  await expect(page).toHaveURL(/\/login$/, { timeout: 60_000 });
+async function expectSentToLogin(page: Page, signInPage: string = MEMBER_SIGN_IN) {
+  await expect(page).toHaveURL(new RegExp(`${signInPage}$`), { timeout: 60_000 });
 }
 
 /** Signs in for one workspace, then navigates to another workspace's URL. */
@@ -158,7 +177,7 @@ async function signInThenVisit(page: Page, scope: Scope, target: string) {
   await stubSessionReads(page, scope);
   await stubLogin(page, signedIn(scope));
 
-  await page.goto("/login");
+  await page.goto(CONSOLE_SIGN_IN);
   await signIn(page);
   await expect(page).toHaveURL(new RegExp(`${HOME[scope]}$`));
 
@@ -171,7 +190,7 @@ test.describe("a sign-in lands in the workspace it was opened for", () => {
       await stubSessionReads(page, workspace);
       await stubLogin(page, signedIn(workspace));
 
-      await page.goto("/login");
+      await page.goto(CONSOLE_SIGN_IN);
       await signIn(page);
 
       await settlesOn(page, HOME[workspace]);
@@ -186,7 +205,7 @@ test.describe("a sign-in lands in the workspace it was opened for", () => {
     await stubSessionReads(page, "OWNER");
     await stubLogin(page, signedIn("OWNER"));
 
-    await page.goto("/login");
+    await page.goto(CONSOLE_SIGN_IN);
     await signIn(page);
 
     await settlesOn(page, "/owner");
@@ -248,7 +267,7 @@ test.describe("a sign-in with no workspace reaches the create-workspace screen",
       },
     });
 
-    await page.goto("/login");
+    await page.goto(CONSOLE_SIGN_IN);
     await signIn(page);
 
     // Same 60s budget as settlesOn and expectSentToLogin, and for the same
@@ -334,7 +353,7 @@ test.describe("a sign-in that needs a workspace picked goes to the picker", () =
       },
     });
 
-    await page.goto("/login");
+    await page.goto(CONSOLE_SIGN_IN);
     await signIn(page);
 
     await expect(page).toHaveURL(/\/select-workspace$/);
@@ -344,13 +363,13 @@ test.describe("a sign-in that needs a workspace picked goes to the picker", () =
 });
 
 test.describe("a session ended elsewhere returns to sign-in and says why", () => {
-  test("a superseded session lands on /login with an explanation", async ({
+  test("a superseded console session lands on the console sign-in with an explanation", async ({
     page,
   }) => {
     await stubSessionReads(page, "ADMIN");
     await stubLogin(page, signedIn("ADMIN"));
 
-    await page.goto("/login");
+    await page.goto(CONSOLE_SIGN_IN);
     await signIn(page);
     await expect(page).toHaveURL(/\/admin$/);
 
@@ -373,7 +392,7 @@ test.describe("a session ended elsewhere returns to sign-in and says why", () =>
 
     await page.reload();
 
-    await expectSentToLogin(page);
+    await expectSentToLogin(page, CONSOLE_SIGN_IN);
     // Reappearing at the login form with nothing said is what makes this read
     // as a fault rather than as the rule it is.
     await expect(page.getByText(/another workspace/i)).toBeVisible();
@@ -444,7 +463,7 @@ test.describe("a privileged sign-in stops for a second factor", () => {
       },
     });
 
-    await page.goto("/login");
+    await page.goto(CONSOLE_SIGN_IN);
     await signIn(page);
 
     await expect(page).toHaveURL(/\/verify-mfa/);
@@ -476,7 +495,7 @@ test.describe("a privileged sign-in stops for a second factor", () => {
       })
     );
 
-    await page.goto("/login");
+    await page.goto(CONSOLE_SIGN_IN);
     await signIn(page);
 
     await expect(page).toHaveURL(/\/verify-mfa/);
@@ -568,7 +587,7 @@ test.describe("an invited account lands in the workspace it was invited to", () 
       await stubSessionReads(page, role);
       await stubInvitedSignUp(page, role);
 
-      await page.goto("/login");
+      await page.goto(CONSOLE_SIGN_IN);
       await page.getByRole("button", { name: "Create one" }).click();
 
       await page.getByPlaceholder("John Doe").fill("Someone");
@@ -668,7 +687,7 @@ test.describe("accepting an invitation from the sign-in flow", () => {
         },
       });
 
-      await page.goto("/login");
+      await page.goto(CONSOLE_SIGN_IN);
       await signIn(page);
       await expect(page).toHaveURL(/\/auth-status/, { timeout: 60_000 });
 
@@ -704,7 +723,7 @@ test.describe("accepting an invitation from the sign-in flow", () => {
       },
     });
 
-    await page.goto("/login");
+    await page.goto(CONSOLE_SIGN_IN);
     await signIn(page);
     await expect(page).toHaveURL(/\/auth-status/, { timeout: 60_000 });
     await page.getByRole("button", { name: "Accept" }).click();
