@@ -333,6 +333,22 @@ test("ticking a checklist step and completing a task send exactly that", async (
   expect(api.writes.some((w) => w.method === "POST" && w.path === "/t-q4/complete")).toBe(true);
 });
 
+test("ticking the last step of a long checklist does not scroll the whole app", async ({ page }) => {
+  const api = await openTasks(page);
+  api.tasks.find((t) => t.id === "t-q4")!.checklist = Array.from({ length: 40 }, (_, i) => ({ id: `c${i}`, text: `Step ${i + 1}`, done: false, position: i }));
+  await page.goto("/mail/tasks?task=t-q4");
+  const details = page.getByRole("region", { name: "Task details" });
+  await details.getByText("Step 40", { exact: true }).click({ timeout: 60_000 });
+  await expect(details.getByText("1 of 40 complete")).toBeAttached();
+  await details.getByRole("checkbox").last().focus();
+  const moved = await page.evaluate(() => {
+    window.scrollTo(0, 99_999);
+    return { page: window.scrollY, shell: document.querySelector(".zm-webmail")!.scrollTop, extra: document.documentElement.scrollHeight - window.innerHeight };
+  });
+  expect(moved).toEqual({ page: 0, shell: 0, extra: 0 });
+  await expect(details.getByText("Step 40", { exact: true })).toBeInViewport();
+});
+
 test("a new task sends what was entered and opens selected", async ({ page }) => {
   const api = await openTasks(page);
   await expect(page.getByRole("heading", { name: "My Tasks", level: 1 })).toBeVisible({ timeout: 60_000 });
