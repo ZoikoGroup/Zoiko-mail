@@ -131,7 +131,8 @@ function Checklist({ task }: { task: TaskDetail }) {
       <ul className="space-y-0.5">
         {task.checklist.map((item) => (
           <li key={item.id} className="group flex items-center gap-3 rounded-lg px-1 py-1.5 hover:bg-[var(--s2)]">
-            <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-[13px]">
+            {/* relative: holds the hidden checkbox here; loose, it stretches the page and a click jumps to it. */}
+            <label className="relative flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-[13px]">
               <input
                 type="checkbox"
                 className="peer sr-only"
@@ -361,7 +362,7 @@ export function TaskDetailPanel({
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+      <div className="relative min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
         <div>
           <h3 className="text-[20px] font-bold leading-snug tracking-tight text-[var(--ink)]" data-testid="task-detail-title">
             {task.title}

@@ -383,3 +383,26 @@ test.describe("Shared Calendars", () => {
     await expect(matrix.getByRole("row", { name: /Work/ })).toContainText("You");
   });
 });
+
+for (const [path, kind, testId] of [
+  ["/mail/calendar/team", "TEAM", "team-calendars"],
+  ["/mail/calendar/shared", "PERSONAL", "shared-with-me"],
+] as const) {
+  test(`ticking the last of many calendars does not scroll the whole app (${testId})`, async ({ page }) => {
+    const COUNT = 42; // two seeded, and 40 more
+    const api = await open(page, path);
+    // Added to, not replaced: the page may still be asking about the seeded ones.
+    api.calendars.push(...Array.from({ length: 40 }, (_, i) => cal(`many-${i}`, kind, `Calendar ${i + 1}`, "blue", "VIEW", { name: "David Kim", email: "david@acme.test" }, 2)));
+    await page.reload();
+    const list = page.getByTestId(testId);
+    await expect(list.getByRole("checkbox")).toHaveCount(COUNT, { timeout: 60_000 });
+    await list.locator("label").last().click();
+    await expect(list.getByRole("checkbox").last()).not.toBeChecked();
+    const moved = await page.evaluate(() => {
+      window.scrollTo(0, 99_999);
+      return { page: window.scrollY, shell: document.querySelector(".zm-webmail")!.scrollTop, extra: document.documentElement.scrollHeight - window.innerHeight };
+    });
+    expect(moved).toEqual({ page: 0, shell: 0, extra: 0 });
+    await expect(list.locator("label").last()).toBeInViewport();
+  });
+}
