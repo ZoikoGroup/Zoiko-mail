@@ -3111,3 +3111,102 @@ enum AssistantRole {
   USER
   ASSISTANT
 }
+
+// ── Public Alet: the anonymous visitor chatbot ───────────────────────────
+//
+// These tables deliberately have no relation to Tenant, AppUser or any mail
+// table: the public chatbot must not be able to reach customer data through
+// a join. Staff ids are recorded as plain values for the audit trail.
+
+/// One published thing the chatbot may say: a help guide or a trust claim.
+/// The key is stable and public; the words live in versions.
+model PublicAletContent {
+  id          String                     @id @default(uuid()) @db.Uuid
+  key         String                     @unique
+  kind        PublicAletContentKind
+  topic       String
+  displayRank Int                        @default(100) @map("display_rank")
+  createdAt   DateTime                   @default(now()) @map("created_at")
+  updatedAt   DateTime                   @updatedAt @map("updated_at")
+  versions    PublicAletContentVersion[]
+
+  @@index([kind, topic])
+  @@map("public_alet_content")
+}
+
+/// Wording is fixed once a version leaves DRAFT (enforced by a trigger):
+/// a change is a new version with its own approval.
+model PublicAletContentVersion {
+  id                String                  @id @default(uuid()) @db.Uuid
+  contentId         String                  @map("content_id") @db.Uuid
+  version           Int
+  locale            String                  @default("en-US")
+  title             String
+  summary           String
+  /// { paragraphs, steps, warning?, linkKeys, aliases } — plain text only.
+  body              Json
+  /// Title, summary, body and aliases flattened, for full-text search.
+  searchText        String                  @map("search_text")
+  /// Where the facts come from. Staff-only; never returned to a visitor.
+  evidence          String
+  status            PublicAletVersionStatus @default(DRAFT)
+  /// Null for wording imported by a script rather than written by a person.
+  createdByUserId   String?                 @map("created_by_user_id") @db.Uuid
+  submittedByUserId String?                 @map("submitted_by_user_id") @db.Uuid
+  approvedByUserId  String?                 @map("approved_by_user_id") @db.Uuid
+  approvedAt        DateTime?               @map("approved_at")
+  publishedAt       DateTime?               @map("published_at")
+  /// Expired content is hidden from visitors, not shown as current.
+  expiresAt         DateTime?               @map("expires_at")
+  withdrawnAt       DateTime?               @map("withdrawn_at")
+  withdrawalReason  String?                 @map("withdrawal_reason")
+  createdAt         DateTime                @default(now()) @map("created_at")
+  updatedAt         DateTime                @updatedAt @map("updated_at")
+  content           PublicAletContent       @relation(fields: [contentId], references: [id], onDelete: Restrict)
+
+  @@unique([contentId, locale, version])
+  @@index([status, locale])
+  @@map("public_alet_content_versions")
+}
+
+/// Emergency switches that take effect without a restart: "chat" turns the
+/// whole chatbot off, "link:<key>" turns one destination off.
+model PublicAletSwitch {
+  key             String   @id
+  disabled        Boolean  @default(true)
+  reason          String
+  updatedByUserId String   @map("updated_by_user_id") @db.Uuid
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  @@map("public_alet_switches")
+}
+
+/// What staff did to public content. Append-only at the database. Holds no
+/// visitor data at all.
+model PublicAletAuditEvent {
+  id          String   @id @default(uuid()) @db.Uuid
+  eventType   String   @map("event_type")
+  contentKey  String?  @map("content_key")
+  version     Int?
+  actorUserId String?  @map("actor_user_id") @db.Uuid
+  reason      String?
+  requestId   String?  @map("request_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([contentKey, createdAt])
+  @@map("public_alet_audit_events")
+}
+
+enum PublicAletContentKind {
+  GUIDE
+  CLAIM
+}
+
+enum PublicAletVersionStatus {
+  DRAFT
+  REVIEW
+  APPROVED
+  PUBLISHED
+  SUPERSEDED
+  WITHDRAWN
+}

@@ -10,7 +10,42 @@ const nextConfig = {
   experimental: {
     optimizePackageImports: ["lucide-react", "react-icons", "recharts"],
   },
+  /**
+   * The public assistant's frame (public/alet-widget.js) may be shown only by
+   * the websites listed here. Read when the app is built, so changing the
+   * list needs a new build. Everything else keeps the headers it had.
+   */
+  async headers() {
+    return [
+      {
+        source: "/alet/embed",
+        headers: [
+          { key: "Content-Security-Policy", value: `frame-ancestors ${["'self'", ...embedOrigins()].join(" ")}` },
+          { key: "Referrer-Policy", value: "no-referrer" },
+          { key: "X-Content-Type-Options", value: "nosniff" },
+        ],
+      },
+    ];
+  },
 };
+
+/** ALET_EMBED_ORIGINS=https://www.example.com,https://example.com */
+function embedOrigins() {
+  return (process.env.ALET_EMBED_ORIGINS ?? "")
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean)
+    .map((value) => {
+      const url = new URL(value);
+      const local = ["localhost", "127.0.0.1"].includes(url.hostname);
+      if (url.origin !== value || (url.protocol !== "https:" && !local)) {
+        throw new Error(`ALET_EMBED_ORIGINS: "${value}" must be an https address with no path`);
+      }
+      return url.origin;
+    });
+}
+
+export default nextConfig;
 
 /**
  * Security headers are configuration, not application code, so they live

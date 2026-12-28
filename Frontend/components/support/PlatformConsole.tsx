@@ -44,6 +44,7 @@ import {
 import { useLiveRefresh } from "@/lib/support-hooks";
 import { supportStyles } from "@/components/support/support-styles";
 import TicketsPage, { TableSkeleton } from "@/components/support/TicketsPage";
+import PublicAletPage from "@/components/support/PublicAletPage";
 import { Spinner } from "@/components/ui/Spinner";
 import { ThemeToggle } from "@/components/theme/ThemeToggle";
 import { BrandLoader } from "@/components/ui/BrandLoader";
@@ -75,7 +76,7 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
-type PageId = "overview" | "tenants" | "tokens" | "suppressions" | "jobs" | "provider-events" | "delivery-events" | "audit" | "tickets";
+type PageId = "overview" | "tenants" | "tokens" | "suppressions" | "jobs" | "provider-events" | "delivery-events" | "audit" | "tickets" | "public-alet";
 
 const PAGES: Array<{ id: PageId; label: string; icon: string }> = [
   { id: "overview", label: "Workspace Overview", icon: "◈" },
@@ -87,6 +88,7 @@ const PAGES: Array<{ id: PageId; label: string; icon: string }> = [
   { id: "audit", label: "Audit Logs", icon: "🛡" },
   { id: "suppressions", label: "Suppressions", icon: "⊘" },
   { id: "tickets", label: "Tickets", icon: "✎" },
+  { id: "public-alet", label: "Public Chatbot", icon: "◌" },
 ];
 
 const JOB_TYPES = ["DATA_EXPORT", "DATA_DELETION", "NOTIFICATION_DIGEST", "IMAP_SYNC", "SMTP_SEND", "AI_EXTRACTION", "AI_DRAFT_GENERATION"];
@@ -1627,7 +1629,11 @@ export default function PlatformConsole() {
             <div className="pagehd">
               <div>
                 <h1>{PAGES.find((p) => p.id === page)?.label}</h1>
-                <p>Fleet-wide visibility across every tenant, provider account, and background job.</p>
+                <p>
+                  {page === "public-alet"
+                    ? "What the anonymous website chatbot may say, and who approved it."
+                    : "Fleet-wide visibility across every tenant, provider account, and background job."}
+                </p>
               </div>
             </div>
 
@@ -1654,6 +1660,7 @@ export default function PlatformConsole() {
             {page === "provider-events" && <ProviderEventsPage />}
             {page === "delivery-events" && <DeliveryEventsPage />}
             {page === "audit" && <AuditPage />}
+            {page === "public-alet" && <PublicAletPage />}
           </div>
         </main>
         </div>

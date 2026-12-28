@@ -88,6 +88,12 @@ export const ErrorCodes = {
   INBOUND_NOT_CONFIGURED: "INBOUND_NOT_CONFIGURED",
   INBOUND_SIGNATURE_INVALID: "INBOUND_SIGNATURE_INVALID",
   INBOUND_RECIPIENT_UNKNOWN: "INBOUND_RECIPIENT_UNKNOWN",
+  // Public Alet (/public/alet). SOURCE_UNVERIFIED: nothing approved is
+  // published under that key. SOURCE_WITHDRAWN: it was, and no longer is.
+  SOURCE_UNVERIFIED: "SOURCE_UNVERIFIED",
+  SOURCE_WITHDRAWN: "SOURCE_WITHDRAWN",
+  PUBLIC_RATE_LIMIT: "PUBLIC_RATE_LIMIT",
+  SERVICE_TEMP_UNAVAILABLE: "SERVICE_TEMP_UNAVAILABLE",
 } as const;
 
 export type ErrorCode = (typeof ErrorCodes)[keyof typeof ErrorCodes];

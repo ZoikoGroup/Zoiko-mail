@@ -1,0 +1,452 @@
+/*
+ * The public chatbot's own colours, separate from the app's theme: it looks
+ * the same on the sign-in page, on a help page and on another website.
+ */
+.root {
+  --alet-navy: #0a2e57;
+  --alet-blue: #176bcd;
+  --alet-blue-dark: #0f4f9c;
+  --alet-pale: #e9f3ff;
+  --alet-surface: #ffffff;
+  --alet-soft: #f5f9fd;
+  --alet-line: #8395a9;
+  --alet-line-soft: #d5e0ec;
+  --alet-ink: #14263a;
+  --alet-muted: #4a5d72;
+  --alet-warn-bg: #fff6df;
+  --alet-warn-line: #a06a00;
+  --alet-gap: 8px;
+  --alet-leading: 1.5;
+  color: var(--alet-ink);
+  color-scheme: light;
+  font-family: Aptos, "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-size: 16px;
+  line-height: var(--alet-leading);
+  text-align: start;
+}
+.root *,
+.root *::before {
+  box-sizing: border-box;
+}
+.roomy {
+  --alet-gap: 14px;
+  --alet-leading: 1.85;
+  letter-spacing: 0.03em;
+  word-spacing: 0.08em;
+}
+
+.launcher {
+  position: fixed;
+  inset-block-end: calc(20px + env(safe-area-inset-bottom, 0px));
+  inset-inline-end: calc(20px + env(safe-area-inset-right, 0px));
+  z-index: 900;
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  padding: 0;
+  border: 2px solid #ffffff;
+  border-radius: 50%;
+  background: var(--alet-navy);
+  box-shadow: 0 6px 20px rgba(10, 46, 87, 0.35);
+  cursor: pointer;
+}
+/* On a phone's sign-in page the button follows the form instead of floating:
+   there it would lie over the password field or the Log In button. */
+.inline .launcher {
+  position: relative;
+  inset: auto;
+  margin: 12px 20px 20px auto;
+}
+.launcher:hover {
+  background: var(--alet-blue-dark);
+}
+.launcher img {
+  width: 30px;
+  height: 30px;
+  object-fit: contain;
+}
+
+.panel {
+  position: fixed;
+  inset-block-end: 16px;
+  inset-inline-end: 16px;
+  z-index: 901;
+  display: flex;
+  flex-direction: column;
+  width: clamp(360px, 32vw, 440px);
+  height: min(720px, calc(100dvh - 32px));
+  overflow: hidden;
+  border: 1px solid var(--alet-line-soft);
+  border-radius: 16px;
+  background: var(--alet-surface);
+  box-shadow: 0 18px 50px rgba(10, 46, 87, 0.3);
+  animation: rise 160ms ease-out;
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+.still .panel {
+  animation: none;
+}
+/* Full screen on a phone, and always inside the website's frame. */
+.sheet .panel,
+.framed .panel {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.sheet .panel {
+  height: 100dvh;
+  padding-block: env(safe-area-inset-top, 0px) env(safe-area-inset-bottom, 0px);
+}
+.framed .launcher {
+  inset-block-end: 12px;
+  inset-inline-end: 12px;
+}
+
+.header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 8px 8px 14px;
+  background: var(--alet-navy);
+  color: #ffffff;
+}
+.header img {
+  width: 28px;
+  height: 28px;
+  margin-inline-end: 8px;
+  object-fit: contain;
+}
+.brand {
+  flex: 1;
+  min-width: 0;
+}
+.brand h2 {
+  margin: 0;
+  color: #ffffff;
+  font-size: 1.0625rem;
+  font-weight: 700;
+  line-height: 1.3;
+}
+.brand p {
+  margin: 0;
+  color: #dce9f8;
+  font-size: 0.8125rem;
+  line-height: 1.3;
+}
+.icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: #ffffff;
+  cursor: pointer;
+}
+.icon:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.scope {
+  flex: none;
+  margin: 0;
+  padding: 7px 14px;
+  border-block-end: 1px solid var(--alet-line-soft);
+  background: var(--alet-pale);
+  color: var(--alet-navy);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.scroll {
+  flex: 1;
+  min-height: 0;
+  padding: 14px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--alet-surface);
+  overflow-wrap: anywhere;
+}
+.root .scroll > * + *,
+.root .stack > * + * {
+  margin-block-start: calc(var(--alet-gap) * 1.5);
+}
+.scroll h3 {
+  margin: 0;
+  color: var(--alet-navy);
+  font-size: 1.1875rem;
+  font-weight: 700;
+  line-height: 1.35;
+}
+.scroll h4 {
+  margin: 0;
+  color: var(--alet-navy);
+  font-size: 1rem;
+  font-weight: 700;
+}
+.scroll p {
+  margin-block: 0;
+}
+.scroll ul,
+.scroll ol {
+  margin-block-end: 0;
+  padding: 0;
+}
+.bubble {
+  padding: 12px 14px;
+  border-radius: 4px 14px 14px 14px;
+  background: var(--alet-soft);
+}
+.muted {
+  color: var(--alet-muted);
+  font-size: 0.875rem;
+}
+
+.cards {
+  display: grid;
+  gap: var(--alet-gap);
+  list-style: none;
+}
+.card {
+  display: block;
+  width: 100%;
+  min-height: 56px;
+  padding: 10px 14px;
+  border: 1px solid var(--alet-line);
+  border-radius: 12px;
+  background: var(--alet-surface);
+  color: var(--alet-ink);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.card:hover {
+  border-color: var(--alet-blue);
+  background: var(--alet-pale);
+}
+.card strong {
+  display: block;
+  color: var(--alet-navy);
+}
+.card span {
+  display: block;
+  color: var(--alet-muted);
+  font-size: 0.875rem;
+}
+
+.steps {
+  padding-inline-start: 24px !important;
+  list-style: decimal;
+}
+.steps li + li {
+  margin-block-start: var(--alet-gap);
+}
+.plain {
+  padding-inline-start: 20px !important;
+  list-style: disc;
+}
+.warning {
+  padding: 10px 14px;
+  border-inline-start: 4px solid var(--alet-warn-line);
+  border-radius: 6px;
+  background: var(--alet-warn-bg);
+}
+.source {
+  padding-block-start: 10px;
+  border-block-start: 1px solid var(--alet-line-soft);
+  color: var(--alet-muted);
+  font-size: 0.875rem;
+}
+.block {
+  padding: 12px 14px;
+  border: 1px solid var(--alet-line-soft);
+  border-radius: 12px;
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 8px 16px;
+  border: 1px solid var(--alet-blue);
+  border-radius: 10px;
+  background: var(--alet-surface);
+  color: var(--alet-blue-dark);
+  font: inherit;
+  font-weight: 600;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+}
+.button:hover {
+  background: var(--alet-pale);
+}
+.primary {
+  background: var(--alet-blue-dark);
+  border-color: var(--alet-blue-dark);
+  color: #ffffff;
+}
+.primary:hover {
+  background: var(--alet-navy);
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--alet-blue-dark);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.check {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  min-height: 44px;
+  padding-block: 8px;
+}
+.check input {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin: 1px 0 0;
+  accent-color: var(--alet-blue-dark);
+}
+.field label {
+  display: block;
+  margin-block-end: 4px;
+  font-weight: 600;
+}
+.field select {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1px solid var(--alet-line);
+  border-radius: 10px;
+  background: #ffffff;
+  color: var(--alet-ink);
+  font: inherit;
+}
+
+.composer {
+  flex: none;
+  padding: 10px 14px 8px;
+  border-block-start: 1px solid var(--alet-line-soft);
+  background: var(--alet-soft);
+}
+.composer form {
+  display: flex;
+  gap: 8px;
+}
+.composer input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--alet-line);
+  border-radius: 10px;
+  background: #ffffff;
+  color: var(--alet-ink);
+  font: inherit;
+  font-size: 1rem;
+}
+.composer input::placeholder {
+  color: #566a80;
+  opacity: 1;
+}
+.composer input[aria-invalid="true"] {
+  border: 2px solid #a4262c;
+}
+.problem {
+  margin: 6px 0 0;
+  color: #a4262c;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  align-items: center;
+  margin-block-start: 6px;
+  color: var(--alet-muted);
+  font-size: 0.8125rem;
+}
+.footer p {
+  margin: 0;
+}
+
+.root :where(button, a, input, select, [tabindex]):focus-visible {
+  outline: 3px solid var(--alet-blue);
+  outline-offset: 2px;
+}
+.header :where(button):focus-visible,
+.launcher:focus-visible {
+  outline-color: #ffffff !important;
+  outline-offset: -5px !important;
+}
+.scroll h3:focus {
+  outline: none;
+}
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Very short screens and high zoom: let the whole sheet scroll instead of
+   squeezing the answer between the header and the search box. */
+@media (max-height: 420px) {
+  .panel {
+    overflow-y: auto;
+  }
+  .scroll {
+    flex: none;
+    overflow: visible;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .panel {
+    animation: none;
+  }
+}
+@media (forced-colors: active) {
+  .launcher,
+  .panel,
+  .button,
+  .card,
+  .icon {
+    border: 1px solid ButtonText;
+  }
+  .root :where(button, a, input, select):focus-visible {
+    outline-color: Highlight !important;
+  }
+}

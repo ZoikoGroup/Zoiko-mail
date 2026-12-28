@@ -320,6 +320,21 @@ export const envSchema = z.object({
   FLAG_OUTBOUND_SENDING_ENABLED: boolFlag("true"),
   FLAG_CUSTOM_DOMAIN_ENABLED: boolFlag("false"),
   FLAG_PROVIDER_CALLBACKS_ACCEPTING: boolFlag("true"),
+  // ── Public Alet, the anonymous visitor chatbot ───────────────────────────
+  // Off by default. Not in common/flags: that list is for capabilities scoped
+  // to a tenant, and this one has no tenant. Staff can also stop the chatbot
+  // without a restart, from the support console.
+  PUBLIC_ALET_ENABLED: boolFlag("false"),
+  /** One setting, because the public name still needs legal clearance. */
+  PUBLIC_ALET_NAME: z.string().trim().min(1).max(40).default("Alet™"),
+  PUBLIC_ALET_SUPPORT_EMAIL: z.string().email().default("support@zoikomail.com"),
+  /** Unset, the chatbot says no sales contact is published. */
+  PUBLIC_ALET_SALES_EMAIL: z.preprocess(blankAsUndefined, z.string().email().optional()),
+  /** Unset, the chatbot says prices are not published yet. */
+  PUBLIC_ALET_PRICING_URL: z.preprocess(blankAsUndefined, z.string().url().startsWith("https://").optional()),
+  PUBLIC_ALET_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60_000),
+  PUBLIC_ALET_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(120),
+  PUBLIC_ALET_SEARCH_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(20),
 }).superRefine((value, context) => {
   if (value.JWT_ACCESS_SECRET === value.JWT_REFRESH_SECRET) {
     context.addIssue({ code: "custom", path: ["JWT_REFRESH_SECRET"], message: "must differ from JWT_ACCESS_SECRET" });

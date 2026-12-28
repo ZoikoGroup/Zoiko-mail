@@ -19,7 +19,7 @@ export const openApiDocument = {
       "the provider's own event id.",
   },
   servers: [{ url: "http://localhost:5000", description: "Local development" }],
-  tags: ["System", "Authentication", "Users", "Tenants", "Memberships", "Policies", "Mail", "Messages", "Threads", "Participants", "Domains", "AI", "Actions", "Tasks", "Notifications", "Integrations", "Connectors", "Delivery Protection", "Lifecycle", "Support", "Audit", "Billing"].map((name) => ({ name })),
+  tags: ["System", "Authentication", "Users", "Tenants", "Memberships", "Policies", "Mail", "Messages", "Threads", "Participants", "Domains", "AI", "Actions", "Tasks", "Notifications", "Integrations", "Connectors", "Delivery Protection", "Lifecycle", "Support", "Audit", "Billing", "Public Alet"].map((name) => ({ name })),
   paths: {
     "/api/health": {
       get: { tags: ["System"], summary: "Health check", responses: { "200": ok("API is healthy") } },
@@ -1760,6 +1760,66 @@ export const openApiDocument = {
         responses: { "200": ok("Event returned"), "404": { $ref: "#/components/responses/NotFound" } },
       },
     },
+    // The anonymous visitor chatbot. No sign-in; reads published content only.
+    "/api/v1/public/alet/config": {
+      get: { tags: ["Public Alet"], summary: "Whether the chatbot is on, its name, languages and contact links", operationId: "publicAletConfig", responses: { "200": ok("Returned, with enabled=false when it is off"), "429": ok("Too many requests") } },
+    },
+    "/api/v1/public/alet/help/topics": {
+      get: { tags: ["Public Alet"], summary: "Help topics that have published guides", operationId: "publicAletTopics", responses: { "200": ok("Returned"), "429": ok("Too many requests"), "503": ok("Switched off or unavailable") } },
+    },
+    "/api/v1/public/alet/help/topics/{topic}": {
+      get: { tags: ["Public Alet"], summary: "Published guides in a topic", operationId: "publicAletTopicGuides", parameters: [{ name: "topic", in: "path", required: true, schema: { type: "string" } }], responses: { "200": ok("Returned"), "404": ok("Unknown topic"), "429": ok("Too many requests"), "503": ok("Switched off or unavailable") } },
+    },
+    "/api/v1/public/alet/help/search": {
+      post: {
+        tags: ["Public Alet"], summary: "Search published guides", operationId: "publicAletSearch",
+        description: "A POST so that what a visitor types stays out of addresses and logs. Nothing is stored.",
+        requestBody: jsonBody({ type: "object", additionalProperties: false, required: ["query"], properties: { query: { type: "string", minLength: 2, maxLength: 200 }, topic: { type: "string" }, page: { type: "integer", minimum: 1, maximum: 20, default: 1 } } }),
+        responses: { "200": ok("Matching guides, possibly none"), "400": { $ref: "#/components/responses/ValidationError" }, "429": ok("Too many requests"), "503": ok("Switched off or unavailable") },
+      },
+    },
+    "/api/v1/public/alet/help/articles/{key}": {
+      get: { tags: ["Public Alet"], summary: "Read one published guide", operationId: "publicAletArticle", parameters: [{ name: "key", in: "path", required: true, schema: { type: "string" } }], responses: { "200": ok("Returned"), "404": ok("SOURCE_UNVERIFIED: nothing approved is published under this key"), "410": ok("SOURCE_WITHDRAWN: it was published and no longer is"), "429": ok("Too many requests"), "503": ok("Switched off or unavailable") } },
+    },
+    "/api/v1/public/alet/claims": {
+      get: { tags: ["Public Alet"], summary: "Approved security and trust statements by topic", operationId: "publicAletClaims", responses: { "200": ok("Returned"), "429": ok("Too many requests"), "503": ok("Switched off or unavailable") } },
+    },
+    "/api/v1/public/alet/capabilities": {
+      get: { tags: ["Public Alet"], summary: "Getting-started routes and whether each can be started here", operationId: "publicAletCapabilities", responses: { "200": ok("Returned"), "429": ok("Too many requests"), "503": ok("Switched off or unavailable") } },
+    },
+    "/api/v1/public/alet/links/{key}": {
+      get: { tags: ["Public Alet"], summary: "Resolve an approved destination", operationId: "publicAletLink", parameters: [{ name: "key", in: "path", required: true, schema: { type: "string" } }], responses: { "200": ok("Returned"), "404": ok("Not available"), "429": ok("Too many requests"), "503": ok("Switched off or unavailable") } },
+    },
+    "/api/v1/support/platform/public-alet": {
+      get: { tags: ["Public Alet"], summary: "All content versions, switches and recent changes (Zoiko staff)", operationId: "staffAletOverview", security: bearer, responses: { "200": ok("Returned"), "401": { $ref: "#/components/responses/Unauthorized" }, "403": { $ref: "#/components/responses/Forbidden" } } },
+    },
+    "/api/v1/support/platform/public-alet/content": {
+      post: { tags: ["Public Alet"], summary: "Draft a new guide or claim", operationId: "staffAletCreate", security: bearer, requestBody: jsonBody({ type: "object", required: ["key", "kind", "topic", "title", "summary", "body", "evidence"], properties: { key: { type: "string" }, kind: { type: "string", enum: ["GUIDE", "CLAIM"] }, topic: { type: "string" }, title: { type: "string" }, summary: { type: "string" }, body: { type: "object" }, evidence: { type: "string" } } }), responses: { "201": ok("Done"), "401": { $ref: "#/components/responses/Unauthorized" }, "403": { $ref: "#/components/responses/Forbidden" }, "409": { $ref: "#/components/responses/Conflict" } } },
+    },
+    "/api/v1/support/platform/public-alet/versions/{versionId}": {
+      put: { tags: ["Public Alet"], summary: "Edit a draft", operationId: "staffAletEdit", security: bearer, parameters: [{ name: "versionId", in: "path", required: true, schema: { type: "string", format: "uuid" } }], requestBody: jsonBody({ type: "object", required: ["title", "summary", "body", "evidence"], properties: { title: { type: "string", maxLength: 140 }, summary: { type: "string", maxLength: 300 }, body: { type: "object" }, evidence: { type: "string" }, expiresAt: { type: "string", format: "date-time", nullable: true } } }), responses: { "200": ok("Done"), "401": { $ref: "#/components/responses/Unauthorized" }, "403": { $ref: "#/components/responses/Forbidden" }, "409": { $ref: "#/components/responses/Conflict" } } },
+    },
+    "/api/v1/support/platform/public-alet/versions/{versionId}/revise": {
+      post: { tags: ["Public Alet"], summary: "Start the next version of an item", operationId: "staffAletRevise", security: bearer, parameters: [{ name: "versionId", in: "path", required: true, schema: { type: "string", format: "uuid" } }], requestBody: jsonBody({ type: "object", required: ["title", "summary", "body", "evidence"], properties: { title: { type: "string", maxLength: 140 }, summary: { type: "string", maxLength: 300 }, body: { type: "object" }, evidence: { type: "string" }, expiresAt: { type: "string", format: "date-time", nullable: true } } }), responses: { "201": ok("Done"), "401": { $ref: "#/components/responses/Unauthorized" }, "403": { $ref: "#/components/responses/Forbidden" }, "409": { $ref: "#/components/responses/Conflict" } } },
+    },
+    "/api/v1/support/platform/public-alet/versions/{versionId}/submit": {
+      post: { tags: ["Public Alet"], summary: "Send a draft for review", operationId: "staffAletSubmit", security: bearer, parameters: [{ name: "versionId", in: "path", required: true, schema: { type: "string", format: "uuid" } }], responses: { "200": ok("Done"), "401": { $ref: "#/components/responses/Unauthorized" }, "403": { $ref: "#/components/responses/Forbidden" }, "409": { $ref: "#/components/responses/Conflict" } } },
+    },
+    "/api/v1/support/platform/public-alet/versions/{versionId}/send-back": {
+      post: { tags: ["Public Alet"], summary: "Return a version to its author", operationId: "staffAletSendBack", security: bearer, parameters: [{ name: "versionId", in: "path", required: true, schema: { type: "string", format: "uuid" } }], requestBody: jsonBody({ type: "object", required: ["reason"], properties: { reason: { type: "string", minLength: 5, maxLength: 500 } } }), responses: { "200": ok("Done"), "401": { $ref: "#/components/responses/Unauthorized" }, "403": { $ref: "#/components/responses/Forbidden" }, "409": { $ref: "#/components/responses/Conflict" } } },
+    },
+    "/api/v1/support/platform/public-alet/versions/{versionId}/approve": {
+      post: { tags: ["Public Alet"], summary: "Approve; must be a super admin who did not write or submit it", operationId: "staffAletApprove", security: bearer, parameters: [{ name: "versionId", in: "path", required: true, schema: { type: "string", format: "uuid" } }], responses: { "200": ok("Done"), "401": { $ref: "#/components/responses/Unauthorized" }, "403": { $ref: "#/components/responses/Forbidden" }, "409": { $ref: "#/components/responses/Conflict" } } },
+    },
+    "/api/v1/support/platform/public-alet/versions/{versionId}/publish": {
+      post: { tags: ["Public Alet"], summary: "Publish an approved version", operationId: "staffAletPublish", security: bearer, parameters: [{ name: "versionId", in: "path", required: true, schema: { type: "string", format: "uuid" } }], responses: { "200": ok("Done"), "401": { $ref: "#/components/responses/Unauthorized" }, "403": { $ref: "#/components/responses/Forbidden" }, "409": { $ref: "#/components/responses/Conflict" } } },
+    },
+    "/api/v1/support/platform/public-alet/versions/{versionId}/withdraw": {
+      post: { tags: ["Public Alet"], summary: "Take a version down immediately", operationId: "staffAletWithdraw", security: bearer, parameters: [{ name: "versionId", in: "path", required: true, schema: { type: "string", format: "uuid" } }], requestBody: jsonBody({ type: "object", required: ["reason"], properties: { reason: { type: "string", minLength: 5, maxLength: 500 } } }), responses: { "200": ok("Done"), "401": { $ref: "#/components/responses/Unauthorized" }, "403": { $ref: "#/components/responses/Forbidden" }, "409": { $ref: "#/components/responses/Conflict" } } },
+    },
+    "/api/v1/support/platform/public-alet/switches": {
+      put: { tags: ["Public Alet"], summary: "Stop or restore the chatbot or one link without a restart", operationId: "staffAletSwitch", security: bearer, requestBody: jsonBody({ type: "object", required: ["key", "disabled", "reason"], properties: { key: { type: "string", example: "chat" }, disabled: { type: "boolean" }, reason: { type: "string" } } }), responses: { "200": ok("Done"), "401": { $ref: "#/components/responses/Unauthorized" }, "403": { $ref: "#/components/responses/Forbidden" }, "409": { $ref: "#/components/responses/Conflict" } } },
+    },
     "/api/v1/billing/plans": {
       get: {
         tags: ["Billing"], summary: "List active workspace plans", security: bearer,
@@ -1947,6 +2007,8 @@ const IDEMPOTENCY_EXEMPT = [
   "/api/v1/auth/",
   // Staff sessions, which carry no tenant context.
   "/api/v1/support/platform",
+  // Anonymous and read-only; the search is a POST only to keep it private.
+  "/api/v1/public/alet",
   // Deduplicated on the provider's own event id instead (§7).
   "/api/v1/connectors/callbacks/",
   "/api/v1/billing/webhook",

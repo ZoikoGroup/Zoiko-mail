@@ -18,6 +18,7 @@
     "db:seed": "tsx prisma/seed.ts",
     "db:seed:compiled": "node dist/prisma/seed.js",
     "db:studio": "prisma studio",
+    "alet:import": "tsx scripts/import-public-alet-content.ts",
     "test": "vitest run",
     "test:stalwart-real": "node scripts/test-stalwart-real.mjs",
     "test:watch": "vitest"
