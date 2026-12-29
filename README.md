@@ -35,14 +35,15 @@ feature is partial or switched off, it says so — see
 13. [Receiving mail](#receiving-mail)
 14. [SMTP, IMAP and Stalwart — what each one is for](#smtp-imap-and-stalwart--what-each-one-is-for)
 15. [Attachments and previews](#attachments-and-previews)
-16. [Real-time updates](#real-time-updates)
-17. [API](#api)
-18. [How the code is laid out](#how-the-code-is-laid-out)
-19. [How security works](#how-security-works)
-20. [Testing](#testing)
-21. [Deployment](#deployment)
-22. [Troubleshooting](#troubleshooting)
-23. [Where to go next](#where-to-go-next)
+16. [Recipient autocomplete](#recipient-autocomplete)
+17. [Real-time updates](#real-time-updates)
+18. [API](#api)
+19. [How the code is laid out](#how-the-code-is-laid-out)
+20. [How security works](#how-security-works)
+21. [Testing](#testing)
+22. [Deployment](#deployment)
+23. [Troubleshooting](#troubleshooting)
+24. [Where to go next](#where-to-go-next)
 
 ---
 
@@ -113,9 +114,9 @@ At a glance:
 | Accounts | Register, email OTP verification, login, workspace selection, password reset, change password, logout / logout-all |
 | Security | TOTP MFA with recovery codes, step-up re-authentication, rotating refresh tokens with reuse detection, workspace-scoped sessions, security alerts |
 | Permissions | 42-capability matrix enforced on every route; Owner / Admin / Member / Support consoles; per-mailbox *Workspace Access* |
-| Webmail (Member) | Inbox, Sent, Drafts, Scheduled, Starred, Snoozed, Archive, Spam, Trash; threads/conversation view with quoted-history folding; compose with rich text, CC/BCC, signatures, reply / reply-all / forward; labels; bulk actions; snooze; scheduled send; resizable panes (Standard/Custom) |
+| Webmail (Member) | Inbox, Sent, Drafts, Scheduled, Starred, Snoozed, Archive, Spam, Trash; threads/conversation view with quoted-history folding; compose with rich text, CC/BCC, signatures, reply / reply-all / forward; To/Cc/Bcc autocomplete from one's own mail history; labels; bulk actions; snooze; scheduled send; resizable panes (Standard/Custom) |
 | Internal mail | Mail between mailboxes on Zoiko is delivered directly and instantly |
-| Attachments | Upload with type and size checks, download, inline previews for images, PDF, DOCX, DOC, text, audio and video |
+| Attachments | Upload with type, size and content checks (programs under any name; ZIPs opened and checked), download, inline previews for images, PDF, DOCX, DOC, text, audio and video, and a file listing for ZIPs |
 | Real-time | Server-Sent Events push new mail and unread counts; reconnect, catch-up and fallback polling; tabs share one session |
 | Domains | Add a custom domain, generated ownership TXT / MX / SPF / DKIM / DMARC records, background verification, DKIM rotation, automatic publishing via Cloudflare or GoDaddy credentials |
 | Mailboxes | *Create Email* on a verified domain, setup (invitation) links, password reset by admin, aliases, shared mailboxes with per-person read/send rights, delegation |
@@ -143,10 +144,16 @@ At a glance:
 - **Forwarding rules are stored but never applied.** Admins can create and
   delete them (`/mail/admin/mailboxes/:id/forwarding`), but neither internal
   delivery nor inbound ingest reads them.
-- **Inbound attachments skip the upload checks.** Mail received through the
-  inbound endpoint stores attachments without the extension allow-list or size
-  limit, and their scan status stays `PENDING`. There is no malware scanner;
-  `BLOCKED` is set only by a provider `MALWARE_DETECTED` signal.
+- **There is no malware scanner.** Inbound attachments are not held to the
+  upload allow-list or size limit. They *are* checked for programs: a file
+  whose type runs code (`.exe`, `.js`, `.com`…), a program under any name, and
+  a ZIP holding either (or a decompression bomb, unsafe paths, links) is stored
+  with scan status `BLOCKED` and can't be downloaded or previewed. Anything
+  else stays `PENDING`: content such as a macro document or the EICAR test
+  string is not detected. A provider `MALWARE_DETECTED` signal also blocks.
+  Only ZIP archives are opened: `.7z`, `.rar`, `.tar` and `.gz` (allowed
+  types) pass through unopened, on upload and inbound, as do Office documents,
+  which are ZIP files inside.
 - **Inbound ingest does not check the domain's `receivingEnabled` / MX status.**
 - **Shared mailboxes get no live alert.** Inbound mail to a shared mailbox
   sends no `NEW_MAIL` event (it appears on the next refresh/poll).
@@ -746,15 +753,69 @@ store under `stalwart-api-token`, set `STALWART_ENABLED=true` and
   **Refused:** HTML, scripts, executables, SVG, files without an extension.
   The stored content type is the canonical one for the extension. UTF-8
   filenames are preserved.
+- **Content checks** (`Backend/src/modules/mail/attachment-inspection.ts`),
+  after the name passes and before anything is stored → `422` with code
+  `ATTACHMENT_BLOCKED` and `details.check` (and `details.entry`, the file
+  inside the archive):
+  - any file: a Windows, Linux or macOS program, or Java class, under any
+    name (`EXECUTABLE_CONTENT`);
+  - a ZIP — named `.zip`, or any other file whose bytes are one, Office and
+    OpenDocument files excepted — is opened and every entry really unpacked,
+    streamed off the main thread and thrown away as it goes (nothing is
+    written to disk). It is refused when it is not really a ZIP or is damaged
+    or split; holds more than 5,000 entries or unpacks to over 1 GB; has an
+    entry that unpacks to more than its directory says, or one over 10 MB that
+    compresses more than 200:1 (`ZIP_BOMB`); has entries that share or
+    overlap their data, or files its directory doesn't list or names
+    differently from its local headers; has `..`/absolute paths or symlinks;
+    holds a file type that runs code — under any name an extractor might use,
+    including the names Windows rewrites (`run.bat.`, `run.vbs::$DATA`) — a
+    program under another name, or a script marked executable; uses a
+    compression method other than stored or deflate (`ZIP_UNREADABLE_ENTRY`);
+    or nests archives more than three levels deep, or holds a
+    password-protected or oversized archive. Nested ZIPs are found by their
+    bytes and checked the same way. Password-protected files are allowed:
+    their names are checked, their contents can't be. Names written in the
+    DOS code page are shown correctly.
+- An empty file is refused with `422` `VALIDATION_ERROR` (no `details.check`).
 - Every upload needs its own `Idempotency-Key`; the web app sends one per file
-  and reuses it on retry.
+  and reuses it on retry. The composer checks a `.zip` really starts like a
+  ZIP before uploading it; when the server refuses a file, the composer takes
+  it off the message and shows the reason at once, and Send stops rather than
+  going out without it — also when the refusal came from an autosave that was
+  still uploading when Send was pressed. A file taken off while an upload is
+  running is not uploaded afterwards (and is deleted from the draft again if
+  its own upload was already under way), and a composer reopened for another
+  message never shows the last one's uploads or messages.
+- A full mailbox is not the file's fault: that `413` carries
+  `details.reason: MAILBOX_STORAGE_FULL` (a file over the size limit carries
+  `details.maxBytes` instead). The composer keeps such a file on the message,
+  marks its tile "No room in mailbox" and says the mailbox is full; autosave
+  doesn't upload it again on every pause and doesn't claim "Draft saved"
+  while it waits, Send and Save draft try again.
+
+**Inbound** — the same content checks run on attachments arriving from
+outside, plus a block on file types that run code. Mail is still delivered;
+a failing attachment is stored with `scanStatus: BLOCKED` and its check in
+`threatCategory`. The reader sees a "Blocked for your safety" tile with the
+reason, and download and preview answer `403` `ATTACHMENT_BLOCKED`.
 
 **Storage** — local disk under `ATTACHMENT_STORAGE_PATH`, UUID-named. There is
 no object storage yet; in Docker it lives on the `zoiko_storage` volume, so
 back that volume up.
 
 **Download** — `GET /mail/:messageId/attachments/:attId` (`?mailboxId=` for a
-shared mailbox). Blocked or quarantined files are refused.
+shared mailbox). Blocked files are refused with `403` `ATTACHMENT_BLOCKED`
+(the check in `details.check`); quarantined messages' files are refused for
+anyone but the message's author with `403` `FORBIDDEN`, like any other missing
+permission. An archive stored before these checks existed is checked the
+first time it is downloaded or previewed; a failing one is marked `BLOCKED`
+(with its check in `threatCategory`) and refused from then on. The web app
+then shows that file as blocked straight away — tile, viewer and Download
+all — without waiting for the message to reload; a harmful file previewed in
+the composer is shown the same way. Only `ATTACHMENT_BLOCKED` does this: a
+`FORBIDDEN` is a refusal of the person, not a verdict on the file, so it shows
+as an ordinary preview error with the server's message and Download stays.
 
 **Previews** (`Frontend/components/mail/AttachmentPreview.tsx`) — every
 attachment shows as a tile; clicking opens a large viewer with zoom and fit,
@@ -766,7 +827,63 @@ in the reading pane and in the composer (before sending).
 | Text, CSV | Read as text |
 | `.docx` | `docx-preview`, in the browser |
 | `.doc` | Text extracted on the server (`word-extractor`): `GET /mail/:id/attachments/:attId/preview`, or `POST /mail/attachments/preview` for a file still in the composer |
+| `.zip` | Its listing — each file and size, counts, a note on password-protected files — from the same two endpoints (`kind: "archive"`), read during the content check; nothing is unpacked |
 | Anything else | File details and a download button |
+
+---
+
+## Recipient autocomplete
+
+`GET /mail/recipient-suggestions?q=…&limit=8` (`limit` 1–20, `q` 1–100
+characters) drives the composer's To, Cc and Bcc dropdown
+(`Frontend/components/mail/RecipientInput.tsx`).
+
+- **Source:** only the signed-in person's own mailbox in the current
+  workspace — the newest 10,000 placements in each of Inbox, Sent and
+  Archive (so a busy Inbox never pushes Sent out of reach), read through the
+  folder index so a keystroke costs the same in any size of mailbox. Not drafts, Trash, Spam or Quarantine; the folder decides, so mail
+  the person marked "Not spam" counts again, while a phishing or malware
+  verdict keeps a message out wherever it sits. Not shared or delegated
+  inboxes; not the workspace's shared contacts or directory as a source. An
+  account with no mail gets no suggestions, and asking does not create a
+  mailbox.
+- **Addresses:** each sender and each recipient. A Bcc recipient counts only
+  on messages the caller wrote — the same rule as the reading pane — so
+  someone else's Bcc list is never revealed. The caller's own addresses
+  (sign-in, mailbox, aliases, and connected Gmail / Microsoft 365 accounts)
+  and machine senders (no-reply, mailer-daemon, postmaster, bounces) are left
+  out.
+  Each address appears once, lowercased.
+- **Matching and order:** the text matches the address, any name it sent mail
+  under, the caller's own saved contact name, or — for a colleague — the name
+  the workspace directory shows (`%` and `_` are literal). Names only narrow
+  addresses already in the caller's mail; they never add one. The name shown
+  is the caller's contact name, else the latest name it sent mail under, else
+  the directory's.
+  Matches at the start of the address, the domain or a word of a name come
+  first; then addresses the caller has written to in the most messages, then
+  those in the most messages overall, then the most recent (a received
+  message counts as no newer than its arrival, whatever date its sender put
+  on it). Control characters in `q` are dropped.
+- **Dropdown:** debounced 150 ms; ↑/↓ move, Enter or Tab add the highlighted
+  address (Shift+Tab just leaves the field, and only a left click on a row
+  adds it), Escape closes the list (not the composer), Backspace in an empty
+  field removes the last address. The Enter that confirms an IME conversion
+  adds nothing. Addresses already in any of the three fields are not offered
+  again (the client asks for 20 and shows the best 8 that remain). The
+  highlight stays on the person it is on when results refresh, and the
+  server's matches are shown as they are — the list is narrowed in the
+  browser only while the answer for the latest keystroke is on its way. ARIA
+  combobox/listbox roles throughout.
+- **Typing and pasting:** what is typed is never thrown away, so a name with
+  spaces can be typed and searched ("Sam Stone"). Only complete addresses
+  become chips — when a space, comma or semicolon follows them, on Enter, on
+  leaving the field, or on paste; a complete address that isn't a suggestion
+  is added exactly as typed. A pasted list such as
+  `John Smith <john@x.com>, "Doe, Jane" <jane@y.com>` becomes the bare
+  addresses. Text left that isn't a complete address stays in the field,
+  marked as incomplete; Send and Schedule stop and name it, Save draft
+  doesn't.
 
 ---
 
@@ -807,7 +924,7 @@ in the reading pane and in the composer (before sending).
 |---|---|---|
 | Auth | `/auth` | register, login, OTP, select-workspace, MFA, refresh, step-up, Google |
 | People | `/membership`, `/users`, `/tenants`, `/admin` | members, invitations, MFA reset, profile, capabilities, tenant settings, dashboard |
-| Mail | `/mail` | list, read, update, bulk, trash, labels, signature, snooze, drafts, send, schedule, reply/forward, attachments, previews, shared inboxes |
+| Mail | `/mail` | list, read, update, bulk, trash, labels, signature, snooze, drafts, send, schedule, reply/forward, attachments, previews, recipient suggestions, shared inboxes |
 | Mail admin | `/mail/admin/...` | mailboxes, provisioning, credentials, workspaces, aliases, forwarding, delegates, shared mailboxes, delivery events |
 | Threads | `/threads`, `/messages`, `/participants` | |
 | Domains | `/domains` | add, records, zone file, checks, publish, DKIM rotate, activate, DNS providers |
@@ -1064,6 +1181,7 @@ or tickets. If one is exposed, rotate it.
 | Mail from outside never arrives | `INBOUND_WEBHOOK_SECRET` unset (503), the worker's secret differs, or the domain's Email Routing catch-all is not sent to the worker |
 | `503 MAIL_HOSTING_NOT_CONFIGURED` on Create Email | `STALWART_ACCOUNT_PROVISIONING` is `true` without Stalwart — set it to `false` |
 | Upload refused with 413 / 415 | File over `ATTACHMENT_MAX_SIZE_BYTES`, or a refused type (see the allow-list) |
+| Upload refused with 422 `ATTACHMENT_BLOCKED` | The content check found a program or an unsafe ZIP; `details.check` and `details.entry` say which and where (see [Attachments and previews](#attachments-and-previews)) |
 | `tsc` crashes with out-of-memory | Give Node more heap: `$env:NODE_OPTIONS="--max-old-space-size=8192"` (PowerShell), and stop the dev server while type-checking on a small machine |
 | `prisma generate` fails with `EPERM` (Windows) | The running API holds the Prisma engine file — stop it (`dev-up.ps1 -Down`), generate, start again |
 | Backend tests cannot connect | Postgres on 55432 is not running, or `DATABASE_URL` / `TEST_DATABASE_URL` points elsewhere |

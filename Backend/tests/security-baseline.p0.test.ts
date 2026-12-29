@@ -5,13 +5,14 @@ import { prisma } from "../src/config/prisma.js";
 import { env } from "../src/config/env.js";
 import { IngestService } from "../src/modules/mail-ingest/ingest.service.js";
 import { attachmentStorage } from "../src/modules/mail/attachment.storage.js";
-import { registerUser } from "./helpers.js";
+import { authHeader, registerUser } from "./helpers.js";
 import {
   FORGED_VERDICT_HEADERS,
   eicar,
   mimeMessage,
   nestedMessage,
   passwordProtectedZip,
+  zip,
   zipBomb,
 } from "./fixtures/threat-fixtures.js";
 
@@ -224,9 +225,58 @@ describe("ZMT-06 — hostile structure does not take the service down", () => {
     ).expect(200);
     expect(Date.now() - started).toBeLessThan(15_000);
     const message = await storedMessage(target.tenantId, messageId);
-    expect(message!.attachments).toEqual([expect.objectContaining({ fileName: "data.zip", sizeBytes: bomb.length })]);
+    // Kept as evidence, but blocked: the reader can't open or download it.
+    expect(message!.attachments).toEqual([
+      expect.objectContaining({ fileName: "data.zip", sizeBytes: bomb.length, scanStatus: "BLOCKED", threatCategory: "ZIP_BOMB" }),
+    ]);
     // What reached storage is the archive as sent, not its expansion.
     expect([...stored.values()].map((data) => data.length)).toEqual([bomb.length]);
+  });
+});
+
+// ── Attachments that carry programs ────────────────────────────────────────
+
+describe("inbound attachments that could run code are delivered blocked", () => {
+  it("blocks a file whose type runs code, and a ZIP hiding a program under a harmless name", async () => {
+    // A mailbox made the way the app makes one, so its owner can read it through the API.
+    const user = await registerUser(app, { email: `${unique("p0-block")}@zoiko.test` });
+    const { address } = (await request(app).get("/api/v1/mail/mailbox").set(authHeader(user.accessToken)).expect(200)).body.data;
+    const target = { tenantId: user.tenantId, address: address as string };
+    const messageId = `<${unique("programs")}@outside.test>`;
+    const pe = Buffer.alloc(256);
+    pe.write("MZ", 0, "latin1");
+    pe.writeUInt32LE(0x80, 0x3c);
+    pe.write("PE\0\0", 0x80, "latin1");
+    await deliver(
+      plain(target.address, {
+        messageId,
+        attachments: [
+          { filename: "setup.com", contentType: "application/octet-stream", content: Buffer.from("anything") },
+          { filename: "invoice.zip", contentType: "application/zip", content: zip([{ name: "invoice.pdf", data: pe }]) },
+          { filename: "notes.txt", contentType: "text/plain", content: Buffer.from("plain notes") },
+        ],
+      }),
+      target.address
+    ).expect(200);
+    const message = await storedMessage(target.tenantId, messageId);
+    // Still delivered — mail from outside is never silently dropped.
+    expect(message!.mailboxItems[0]!.folder).toBe("INBOX");
+    const byName = Object.fromEntries(message!.attachments.map((a) => [a.fileName, a]));
+    expect(byName["setup.com"]).toMatchObject({ scanStatus: "BLOCKED", threatCategory: "DANGEROUS_FILE" });
+    expect(byName["invoice.zip"]).toMatchObject({ scanStatus: "BLOCKED", threatCategory: "EXECUTABLE_CONTENT" });
+    expect(byName["notes.txt"]).toMatchObject({ scanStatus: "PENDING", threatCategory: null });
+
+    // The reader sees why, and can neither download nor preview a blocked file.
+    const auth = authHeader(user.accessToken);
+    const detail = await request(app).get(`/api/v1/mail/${message!.id}`).set(auth).expect(200);
+    expect(detail.body.data.message.attachments).toEqual(expect.arrayContaining([
+      expect.objectContaining({ fileName: "invoice.zip", scanStatus: "BLOCKED", threatCategory: "EXECUTABLE_CONTENT" }),
+      expect.objectContaining({ fileName: "notes.txt", scanStatus: "PENDING" }),
+    ]));
+    for (const name of ["setup.com", "invoice.zip"]) {
+      await request(app).get(`/api/v1/mail/${message!.id}/attachments/${byName[name]!.id}`).set(auth).expect(403);
+      await request(app).get(`/api/v1/mail/${message!.id}/attachments/${byName[name]!.id}/preview`).set(auth).expect(403);
+    }
   });
 });
 
@@ -291,8 +341,11 @@ describe("gaps the later priorities close (current behaviour, pinned)", () => {
   it("[GAP ZMT-03 → P3, needs D-02] the EICAR test file is delivered to INBOX unscanned", async () => {
     const target = await recipient();
     const messageId = `<${unique("eicar")}@outside.test>`;
+    // Named .txt so this pins the content gap — nothing scans for malware —
+    // rather than the type check, which now blocks EICAR's usual .com name
+    // (see "inbound attachments that could run code are delivered blocked").
     await deliver(
-      plain(target.address, { messageId, attachments: [{ filename: "eicar.com", contentType: "application/octet-stream", content: eicar() }] }),
+      plain(target.address, { messageId, attachments: [{ filename: "eicar.txt", contentType: "text/plain", content: eicar() }] }),
       target.address
     ).expect(200);
     const message = await storedMessage(target.tenantId, messageId);

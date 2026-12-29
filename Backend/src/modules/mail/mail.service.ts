@@ -8,6 +8,7 @@ import { auditService } from "../audit/audit.service.js";
 import { billingService } from "../billing/billing.service.js";
 import { policyService } from "../policy/policy.service.js";
 import { attachmentStorage } from "./attachment.storage.js";
+import { inspectAttachment, opensAsZip } from "./attachment-inspection.js";
 import { storageService } from "./storage.service.js";
 import {
   messageListSelect,
@@ -89,6 +90,23 @@ interface MailContext {
 }
 
 /**
+ * Stored archives that passed the check at download, so opening one again
+ * doesn't unpack it again. Bounded: the oldest are forgotten first, and a
+ * forgotten one is simply checked once more.
+ */
+const archivesPassed = (() => {
+  const seen = new Set<string>();
+  const LIMIT = 2_000;
+  return {
+    has: (id: string) => seen.has(id),
+    add(id: string) {
+      seen.add(id);
+      if (seen.size > LIMIT) seen.delete(seen.values().next().value!);
+    },
+  };
+})();
+
+/**
  * What counts as a failed send.
  *
  * Deliberately narrower than "did not reach the inbox". A COMPLAINED event
@@ -149,7 +167,9 @@ export async function deliveryFailureSummary(tenantId: string, windowHours: numb
 const messageInclude = {
   recipients: { orderBy: [{ type: "asc" as const }, { email: "asc" as const }] },
   attachments: {
-    select: { id: true, fileName: true, contentType: true, sizeBytes: true, createdAt: true },
+    // scanStatus and threatCategory so the reading pane can show a blocked
+    // file as blocked, instead of offering a download the server refuses.
+    select: { id: true, fileName: true, contentType: true, sizeBytes: true, createdAt: true, scanStatus: true, threatCategory: true },
   },
   author: { select: { id: true, email: true, displayName: true } },
 } satisfies Prisma.EmailMessageInclude;
@@ -1899,7 +1919,7 @@ export class MailService {
       select: { storageUsed: true, storageLimit: true },
     });
     if (quota.storageUsed + BigInt(file.size) > quota.storageLimit) {
-      throw new AppError("Mailbox storage quota exceeded", 413, ErrorCodes.VALIDATION_ERROR);
+      throw new AppError("Mailbox storage quota exceeded", 413, ErrorCodes.VALIDATION_ERROR, { reason: "MAILBOX_STORAGE_FULL" });
     }
 
     const storageKey = await attachmentStorage.save(file.buffer);
@@ -1915,7 +1935,7 @@ export class MailService {
           RETURNING "id"
         `);
         if (reserved.length === 0) {
-          throw new AppError("Mailbox storage quota exceeded", 413, ErrorCodes.VALIDATION_ERROR);
+          throw new AppError("Mailbox storage quota exceeded", 413, ErrorCodes.VALIDATION_ERROR, { reason: "MAILBOX_STORAGE_FULL" });
         }
         const attachment = await tx.messageAttachment.create({
           data: {
@@ -1926,7 +1946,7 @@ export class MailService {
             sizeBytes: file.size,
             storageKey,
           },
-          select: { id: true, fileName: true, contentType: true, sizeBytes: true, createdAt: true },
+          select: { id: true, fileName: true, contentType: true, sizeBytes: true, createdAt: true, scanStatus: true, threatCategory: true },
         });
         await this.audit(tx, context, "MAIL_ATTACHMENT_UPLOADED", attachment.id, {
           messageId,
@@ -1959,15 +1979,32 @@ export class MailService {
       include: { message: { select: { authorUserId: true, quarantinedAt: true } } },
     });
     if (!attachment) throw new AppError("Attachment not found", 404, ErrorCodes.NOT_FOUND);
-    if (attachment.scanStatus === "BLOCKED" ||
-      (attachment.message.quarantinedAt && attachment.message.authorUserId !== context.userId)) {
-      throw new AppError("Attachment is blocked by security controls", 403, ErrorCodes.FORBIDDEN);
+    // ATTACHMENT_BLOCKED only for a verdict on the file itself, so a client
+    // can tell "this file is harmful" from "you may not open it".
+    if (attachment.scanStatus === "BLOCKED") {
+      throw new AppError("Attachment is blocked by security controls", 403, ErrorCodes.ATTACHMENT_BLOCKED, {
+        ...(attachment.threatCategory ? { check: attachment.threatCategory } : {}),
+      });
     }
-    return {
-      data: await attachmentStorage.read(attachment.storageKey),
-      fileName: attachment.fileName,
-      contentType: attachment.contentType,
-    };
+    if (attachment.message.quarantinedAt && attachment.message.authorUserId !== context.userId) {
+      throw new AppError("This message is quarantined: only its author can open its attachments", 403, ErrorCodes.FORBIDDEN);
+    }
+    const data = await attachmentStorage.read(attachment.storageKey);
+    // An archive stored before archives were checked (or arriving by a path
+    // that didn't check) is checked now, before its bytes go anywhere, and a
+    // harmful one is blocked for good — the same verdict upload and inbound give.
+    if (attachment.scanStatus !== "CLEAN" && opensAsZip(attachment.fileName, data) && !archivesPassed.has(attachment.id)) {
+      const verdict = await inspectAttachment(attachment.fileName, data);
+      if (!verdict.ok) {
+        await prisma.messageAttachment.update({
+          where: { id: attachment.id },
+          data: { scanStatus: "BLOCKED", threatCategory: verdict.code },
+        });
+        throw new AppError("Attachment is blocked by security controls", 403, ErrorCodes.ATTACHMENT_BLOCKED, { check: verdict.code });
+      }
+      archivesPassed.add(attachment.id);
+    }
+    return { data, fileName: attachment.fileName, contentType: attachment.contentType };
   }
 
   async deleteAttachment(messageId: string, attachmentId: string, context: MailContext) {

@@ -38,6 +38,7 @@ describe("API documentation", () => {
     expect(response.body.paths).toHaveProperty("/api/v1/mail/drafts/{messageId}/send");
     expect(response.body.paths).toHaveProperty("/api/v1/mail/drafts/{messageId}/schedule");
     expect(response.body.paths).toHaveProperty("/api/v1/mail/drafts/{messageId}/attachments");
+    expect(response.body.paths).toHaveProperty("/api/v1/mail/recipient-suggestions");
     expect(response.body.paths).toHaveProperty("/api/v1/mail/{messageId}/attachments/{attachmentId}");
     expect(response.body.paths).toHaveProperty("/api/v1/mail/{messageId}/delivery-events");
     expect(response.body.paths).toHaveProperty("/api/v1/mail/admin/mailboxes/{mailboxId}/sending");

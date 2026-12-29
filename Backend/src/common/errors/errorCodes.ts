@@ -1,5 +1,9 @@
 export const ErrorCodes = {
   VALIDATION_ERROR: "VALIDATION_ERROR",
+  // An attachment whose contents are refused: a program under another name,
+  // or an archive holding something that could do harm. The details say which
+  // check failed (`check`) and, for an archive, which file inside it (`entry`).
+  ATTACHMENT_BLOCKED: "ATTACHMENT_BLOCKED",
   UNAUTHORIZED: "UNAUTHORIZED",
   FORBIDDEN: "FORBIDDEN",
   NOT_FOUND: "NOT_FOUND",

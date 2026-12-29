@@ -30,6 +30,14 @@ export interface MailAttachment {
   contentType: string;
   sizeBytes: number;
   createdAt: string;
+  /**
+   * BLOCKED: the file arrived carrying something that could harm the
+   * reader's computer (a program, or a ZIP that hides one or would fill the
+   * disk). It is kept as evidence but can't be opened or downloaded.
+   */
+  scanStatus?: "PENDING" | "CLEAN" | "BLOCKED" | "ERROR";
+  /** Which check stopped it, when it was blocked. */
+  threatCategory?: string | null;
 }
 
 export interface MailLabel {
@@ -359,7 +367,13 @@ export async function downloadAttachment(
   const res = await fetch(attachmentUrl(messageId, attachment.id, mailboxId), {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   });
-  if (!res.ok) throw new ApiError(res.status, "Couldn't download attachment");
+  if (!res.ok) {
+    // Code and details kept, so a caller can tell a file blocked as harmful
+    // (ATTACHMENT_BLOCKED, with the check that stopped it) from a refusal of
+    // access (FORBIDDEN), which says nothing about the file.
+    const body = await res.json().catch(() => ({}));
+    throw new ApiError(res.status, body?.error?.message || "Couldn't download attachment", body?.error?.code, body?.error?.details);
+  }
   const blob = await res.blob();
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -368,7 +382,9 @@ export async function downloadAttachment(
   document.body.appendChild(a);
   a.click();
   a.remove();
-  URL.revokeObjectURL(url);
+  // Not in the same tick as the click: some browsers cancel a download whose
+  // URL is revoked before they have started reading it.
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 /**
@@ -504,6 +520,28 @@ export interface MyMailbox {
 /** The caller's own mailbox — account menu and the folder rail's storage meter. */
 export async function getMyMailbox(): Promise<MyMailbox> {
   return apiRequest<MyMailbox>("/mail/mailbox");
+}
+
+/** One address the composer can suggest, from the signed-in person's own mail. */
+export interface RecipientSuggestion {
+  email: string;
+  name: string | null;
+  /** Messages in the person's history that involve this address. */
+  timesSeen: number;
+  /** Of those, messages the person wrote to it. */
+  timesWritten: number;
+  lastSeenAt: string;
+}
+
+/**
+ * To/Cc/Bcc autocomplete. Only addresses from the caller's own sent and
+ * received mail in this workspace — an account with no mail gets none. Asks
+ * for up to 20 (the server's maximum), so that after the composer leaves out
+ * the people already on the message there are still enough to show.
+ */
+export async function suggestRecipients(q: string, limit = 20): Promise<RecipientSuggestion[]> {
+  const params = new URLSearchParams({ q, limit: String(limit) });
+  return apiRequest<RecipientSuggestion[]>(`/mail/recipient-suggestions?${params.toString()}`);
 }
 
 /** Pass `until: null` to unsnooze. */

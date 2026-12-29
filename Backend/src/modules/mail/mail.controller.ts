@@ -4,6 +4,7 @@ import { sendSuccess } from "../../common/utils/response.js";
 import { mailService } from "./mail.service.js";
 import { storageService } from "./storage.service.js";
 import { previewDocument } from "./attachment-preview.service.js";
+import { suggestRecipients } from "./recipient-suggestions.service.js";
 import { sharedMailboxService } from "./shared-mailbox.service.js";
 import { aliasService } from "./alias.service.js";
 import { mailboxProvisioningService } from "./mailbox-provisioning.service.js";
@@ -51,6 +52,10 @@ export const list = asyncHandler(async (req: Request, res: Response) => {
 });
 export const unreadCounts = asyncHandler(async (req: Request, res: Response) => {
   sendSuccess(res, 200, await mailService.unreadCounts(context(req)), req.requestId);
+});
+export const recipientSuggestions = asyncHandler(async (req: Request, res: Response) => {
+  const { q, limit } = req.query as unknown as { q: string; limit: number };
+  sendSuccess(res, 200, await suggestRecipients(q, limit, context(req)), req.requestId);
 });
 export const getMyMailbox = asyncHandler(async (req: Request, res: Response) => {
   sendSuccess(res, 200, await mailService.getMyMailbox(context(req)), req.requestId);
