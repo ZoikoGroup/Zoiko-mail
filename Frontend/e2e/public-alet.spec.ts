@@ -452,13 +452,13 @@ for (const width of [1280, 320]) {
     const button = (name: string | RegExp) => page.getByRole("button", { name, exact: typeof name === "string" });
     await check("welcome");
     for (const [open, shown] of [
-      [/how to get started/, "How would you like to get started?"],
+      [/how to get started/, "How would you like to begin?"],
       [/Explore Zoiko Mail/, "What can I help you find?"],
-      [/Compare plans/, "Compare plans"],
+      [/Compare plans/, "Compare Zoiko Mail plans"],
       [/Security and privacy/, "Security and privacy"],
       [/Contact the team/, "Contact the team"],
       ["Privacy", "Your privacy in this chat"],
-      ["Display and language", "Display preferences"],
+      ["Display & language", "Display preferences"],
     ] as const) {
       await button(open).click();
       await expect(page.getByRole("heading", { name: shown, exact: true })).toBeVisible();
@@ -499,6 +499,7 @@ test("a guest session starts on opening, stays out of browser storage and ends o
   await expect.poll(() => to("/sessions").length).toBe(1);
 
   await page.getByRole("button", { name: "Privacy", exact: true }).click();
+  await page.getByText("How we use data").click();
   await expect(page.getByText("random session code that says nothing about you")).toBeVisible();
   await page.getByRole("button", { name: "End and clear this chat" }).click();
   await page.getByRole("button", { name: "End and clear", exact: true }).click();
@@ -655,7 +656,7 @@ test("larger text makes the words bigger and still fits", async ({ page }) => {
   await openChat(page);
   const size = () => page.getByRole("heading", { level: 3 }).first().evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
   const before = await size();
-  const settings = page.getByRole("button", { name: "Display and language" });
+  const settings = page.getByRole("button", { name: "Display & language" });
   await settings.click();
   await page.getByRole("checkbox", { name: /Larger text/ }).check();
   await page.getByRole("button", { name: "Back" }).click();

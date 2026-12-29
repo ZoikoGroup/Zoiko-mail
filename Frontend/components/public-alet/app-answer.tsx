@@ -145,16 +145,15 @@ export function Lines({ lines }: { lines: Line[] }) {
       );
       continue;
     }
-    // Several things side by side, such as ways to do it, are easier to scan as a list.
+    // Statements that belong together read as short paragraphs, as in the design.
     let end = i;
     while (end < lines.length && !lines[end]!.step && !lines[end]!.general) end += 1;
-    if (steps.length === 0 && !label && end - i > 2) {
+    if (steps.length === 0 && !label && end - i > 1) {
       parts.push(
-        <ul key={i} className={s.list}>
-          {lines.slice(i, end).map((one, n) => (
-            <li key={n}>{said(one, 0)}</li>
-          ))}
-        </ul>
+        <Fragment key={i}>
+          <p>{lines.slice(i, i + 2).map(said)}</p>
+          {end - i > 2 && <p>{lines.slice(i + 2, end).map(said)}</p>}
+        </Fragment>
       );
       i = end;
       continue;

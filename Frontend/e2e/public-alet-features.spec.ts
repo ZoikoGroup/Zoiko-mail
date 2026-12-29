@@ -372,7 +372,7 @@ test("status shows what was published, and an empty or broken feed is never good
     await press(page, /published service status/);
     await expect(view).toContainText(next === "empty" ? "can’t verify" : "not available right now");
     await expect(view).not.toContainText(/working normally|operational/i);
-    await expect(page.getByRole("button", { name: "Get step-by-step help" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Troubleshoot email" })).toBeVisible();
   }
 });
 
@@ -410,6 +410,9 @@ test("clearing removes drafts, marks and answers, and starts a new session", asy
   await open(page);
   await toReview(page);
   await press(page, "Privacy");
+  // Said before anything is typed, with the whole account one press away.
+  await expect(page.getByText(/processed by an AI provider/)).toBeVisible();
+  await page.getByText("How we use data").click();
   await expect(page.getByText(/sent to an AI provider/)).toBeVisible();
   await press(page, "End and clear this chat");
   await press(page, "End and clear");

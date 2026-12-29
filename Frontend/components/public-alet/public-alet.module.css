@@ -121,7 +121,7 @@
   display: flex;
   flex-direction: column;
   width: clamp(360px, 32vw, 440px);
-  height: min(720px, calc(100dvh - 32px));
+  height: min(760px, calc(100dvh - 32px));
   overflow: hidden;
   /* Only the messages scroll. "hidden" can still be scrolled by a script. */
   overflow: clip;
@@ -130,10 +130,6 @@
   background: var(--alet-surface);
   box-shadow: 0 18px 50px rgba(10, 46, 87, 0.3);
   animation: rise 160ms ease-out;
-}
-/* Its welcome is longer, and all four choices should show under it. */
-.inApp:not(.sheet) .panel {
-  height: min(760px, calc(100dvh - 32px));
 }
 @keyframes rise {
   from {
@@ -1030,6 +1026,16 @@
   align-items: center;
   margin: 0 0 6px;
   font-size: calc(0.875rem * var(--alet-text));
+}
+.warned {
+  display: block;
+}
+.more > summary {
+  min-height: 44px;
+  padding-block: 10px;
+  color: var(--alet-blue-dark);
+  font-weight: 600;
+  cursor: pointer;
 }
 .find .icon {
   color: var(--alet-muted);

@@ -24,7 +24,7 @@ export const STARTER_CONTENT: Item[] = [
     topic: "features",
     displayRank: 10,
     title: "What Zoiko Mail does",
-    summary: "Business email that keeps track of the work behind it.",
+    summary: "Zoiko Mail is business email that keeps track of the work behind it.",
     body: {
       paragraphs: [
         "Zoiko Mail brings email, calendar, tasks and contacts together in one workspace for your team.",

@@ -886,7 +886,7 @@ describe("service status", () => {
     await prisma.publicAletContentVersion.create({ data: { ...copy, version: 2, status: "PUBLISHED", body: { ...(first.body as object), state: "IDENTIFIED", update: "Found the cause" } } });
     await notice("secret-draft", "incident", "INVESTIGATING", { status: "DRAFT", publishedAt: null });
     const data = await read();
-    expect(data.components.map((c: { state: string }) => c.state)).toEqual(["DEGRADED", "UNKNOWN", "UNKNOWN", "UNKNOWN", "UNKNOWN"]);
+    expect(data.components.map((c: { state: string }) => c.state)).toEqual(["DEGRADED", "UNKNOWN", "UNKNOWN", "UNKNOWN", "UNKNOWN", "UNKNOWN", "UNKNOWN"]);
     expect(data.notices).toHaveLength(1);
     expect(data.notices[0].updates.map((u: { state: string }) => u.state)).toEqual(["IDENTIFIED", "INVESTIGATING"]);
     await prisma.publicAletContentVersion.updateMany({ where: { status: "PUBLISHED" }, data: { status: "WITHDRAWN" } });

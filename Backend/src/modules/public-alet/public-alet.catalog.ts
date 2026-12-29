@@ -11,16 +11,16 @@ export const DEFAULT_LOCALE = "en-US";
 
 export const GUIDE_TOPICS = [
   { id: "features", label: "Features", description: "What Zoiko Mail does" },
-  { id: "getting-started", label: "Getting started", description: "Workspaces and invitations" },
-  { id: "connections", label: "Connecting email", description: "How existing mailboxes connect" },
-  { id: "domains", label: "Domains and DNS", description: "Using your own domain" },
+  { id: "getting-started", label: "Get started", description: "Workspace, invited members" },
+  { id: "connections", label: "Connect email", description: "Gmail and Microsoft 365" },
+  { id: "domains", label: "Domains & DNS", description: "SPF, DKIM and DMARC" },
   { id: "mail", label: "Using Mail", description: "Write, find and organize email" },
   { id: "calendar", label: "Calendar", description: "Events, invitations and booking" },
   { id: "work", label: "Tasks, contacts and Alet", description: "Tasks, people and the Work Graph" },
   { id: "workspace", label: "Your workspace", description: "Roles and inviting people" },
   { id: "account", label: "Account and sign-in", description: "Passwords, verification and storage" },
-  { id: "security", label: "Security", description: "Staying safe" },
-  { id: "troubleshooting", label: "Fixing a problem", description: "Safe steps for common email problems" },
+  { id: "security", label: "Security & privacy", description: "Public policy and safety" },
+  { id: "troubleshooting", label: "Troubleshooting", description: "Sending and receiving" },
   { id: "moving", label: "Bringing your email", description: "Preparing to connect, move or host" },
 ] as const;
 
@@ -127,31 +127,31 @@ export const ONBOARDING_ROUTES: Array<{
   {
     id: "create_workspace",
     title: "Create an organization workspace",
-    description: "Set up Zoiko Mail for a new team",
+    description: "Start with account and team setup",
     guideKey: "create-a-workspace",
     capability: "workspace_signup",
     linkKey: "create_workspace",
   },
   {
     id: "accept_invitation",
-    title: "Accept an invitation",
-    description: "Join a workspace that invited you",
+    title: "Join an existing workspace",
+    description: "Use a valid invitation and assigned role",
     guideKey: "accept-an-invitation",
     capability: "invitations",
     linkKey: "accept_invitation",
   },
   {
     id: "connect_email",
-    title: "Connect existing email",
-    description: "See how connection setup works",
+    title: "Connect existing business email",
+    description: "Learn about provider compatibility",
     guideKey: "connect-existing-email",
     capability: "existing_email",
     linkKey: "sign_in",
   },
   {
     id: "use_domain",
-    title: "Use a custom domain",
-    description: "Learn what you need before you start",
+    title: "Set up a custom-domain mailbox",
+    description: "Review prerequisites and availability",
     guideKey: "use-your-own-domain",
     capability: "custom_domain",
     linkKey: "sign_in",
@@ -171,17 +171,17 @@ export const aiConfigured = () =>
 
 /** Guided help for a problem, in the order the design fixes. */
 export const PROBLEM_ROUTES = [
-  { id: "sending", title: "I can’t send email", description: "Messages stay unsent or come back", guideKey: "cannot-send", component: "sending" },
-  { id: "receiving", title: "I’m not receiving email", description: "Expected messages have not arrived", guideKey: "cannot-receive", component: "receiving" },
-  { id: "connecting", title: "I can’t connect a mailbox", description: "Linking an existing account fails", guideKey: "cannot-connect", component: null },
-  { id: "authentication", title: "Domain authentication", description: "SPF, DKIM and DMARC explained", guideKey: "domain-authentication", component: null },
+  { id: "sending", title: "Messages are not sending", description: "Understand common causes and next steps", guideKey: "cannot-send", component: "sending" },
+  { id: "receiving", title: "I am not receiving email", description: "Review filters, routing and basic checks", guideKey: "cannot-receive", component: "receiving" },
+  { id: "connecting", title: "Account or email app connection", description: "Learn about approved connection guidance", guideKey: "cannot-connect", component: null },
+  { id: "authentication", title: "SPF, DKIM, DMARC or custom domain", description: "Find verified authentication resources", guideKey: "domain-authentication", component: null },
 ] as const;
 
 /** Three different things, never called "integration" together. */
 export const MOVE_GOALS = [
-  { id: "connect", title: "Connect an existing mailbox", description: "Your mail stays with your current provider", guideKey: "prepare-to-connect" },
-  { id: "migrate", title: "Move email history", description: "Copy existing messages from another provider", guideKey: "prepare-to-migrate" },
-  { id: "host", title: "Host your domain’s email", description: "Have your domain’s mail delivered to Zoiko Mail", guideKey: "prepare-to-host" },
+  { id: "connect", title: "Connect an inbox", description: "Use an existing email service alongside Zoiko Mail", guideKey: "prepare-to-connect" },
+  { id: "migrate", title: "Move existing email", description: "Understand migration scope and preparation", guideKey: "prepare-to-migrate" },
+  { id: "host", title: "Set up a domain", description: "Explore DNS, identities and mail hosting", guideKey: "prepare-to-host" },
 ] as const;
 
 export const PROVIDERS = [
@@ -190,7 +190,7 @@ export const PROVIDERS = [
   { id: "microsoft-365", label: "Microsoft 365" },
   { id: "outlook-com", label: "Outlook.com (personal)" },
   { id: "zoho-mail", label: "Zoho Mail" },
-  { id: "other", label: "Another provider" },
+  { id: "other", label: "Other / IMAP" },
 ] as const;
 
 /**
@@ -210,8 +210,10 @@ export function goalReady(goal: string, provider: string): boolean {
 }
 
 export const COMPONENTS = [
-  { id: "sending", label: "Sending email" },
-  { id: "receiving", label: "Receiving email" },
+  { id: "sending", label: "Mail sending" },
+  { id: "receiving", label: "Mail receiving" },
+  { id: "mailbox-connection", label: "Mailbox connection" },
+  { id: "chat-help", label: "Chat and public help" },
   { id: "web-app", label: "Web app" },
   { id: "sign-in", label: "Signing in" },
   { id: "calendar-contacts", label: "Calendar and contacts" },

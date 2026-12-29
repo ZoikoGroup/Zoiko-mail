@@ -304,6 +304,7 @@ export function Status({ ctx }: { ctx: ViewContext }) {
           <>
             <Title>{t.status.title}</Title>
             <p className={data.verified ? undefined : s.warning}>
+              {!data.verified && <strong className={s.warned}>{t.status.notVerified}</strong>}
               {data.verified && data.confirmedAt && data.validUntil ? t.status.verified(when(data.confirmedAt), when(data.validUntil)) : data.stale && data.confirmedAt ? t.status.stale(when(data.confirmedAt)) : t.status.unverified}
             </p>
             {data.components.length > 0 && (

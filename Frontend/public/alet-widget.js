@@ -43,7 +43,7 @@
     }
     else if (open)
       css +=
-        "right:16px;bottom:16px;width:clamp(360px,32vw,440px);height:min(720px,calc(100vh - 32px));" +
+        "right:16px;bottom:16px;width:clamp(360px,32vw,440px);height:min(760px,calc(100vh - 32px));" +
         "border-radius:16px;box-shadow:0 18px 50px rgba(10,46,87,.3);";
     else css += "right:8px;bottom:8px;width:80px;height:80px;";
     frame.style.cssText = css;

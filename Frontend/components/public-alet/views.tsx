@@ -728,27 +728,44 @@ function Privacy({ ctx }: { ctx: ViewContext }) {
   return (
     <>
       <Title>{config.aiAnswers ? t.privacy.titleAi : t.privacy.title}</Title>
+      {config.aiAnswers && <p>{t.privacy.intro(config.name.replace("™", ""))}</p>}
       <div className={`${s.block} ${s.stack}`}>
-      <h4 className={s.eyebrow}>{t.privacy.uses}</h4>
-      <ul className={s.can}>
-        {[...t.privacy.usesList, ...(config.aiAnswers ? [ctx.writes ? t.privacy.usesAiApp : t.privacy.usesAi] : []), ...(sends ? [t.privacy.usesForms] : [])].map((item) => (
-          <li key={item}>{item}</li>
-        ))}
-      </ul>
-      <h4 className={s.eyebrow}>{t.privacy.never}</h4>
-      <ul className={s.cannot}>
-        {t.privacy.neverList.map((item) => (
-          <li key={item}>{item}</li>
-        ))}
-      </ul>
+        <h4 className={s.eyebrow}>{t.privacy.access}</h4>
+        <ul className={s.can}>
+          <li>{t.privacy.can}</li>
+        </ul>
+        <ul className={s.cannot}>
+          <li>{t.privacy.cannot}</li>
+        </ul>
       </div>
       <div className={`${s.tinted} ${s.stack}`}>
         <h4 className={s.eyebrow}>{t.privacy.before}</h4>
         <p>
-          {ctx.writes ? t.privacy.withAiApp : config.aiAnswers ? t.privacy.withAi : t.privacy.noAi} {t.privacy.storage}
+          {t.privacy.beforeText} {config.aiAnswers && t.privacy.beforeAi}
         </p>
-        {ctx.config.sessions && <p>{t.privacy.session}</p>}
       </div>
+      {/* The full account of it, one press away as the design has it. */}
+      <details className={s.more}>
+        <summary>{t.privacy.how}</summary>
+        <div className={s.stack}>
+          <h4 className={s.eyebrow}>{t.privacy.uses}</h4>
+          <ul className={s.can}>
+            {[...t.privacy.usesList, ...(config.aiAnswers ? [ctx.writes ? t.privacy.usesAiApp : t.privacy.usesAi] : []), ...(sends ? [t.privacy.usesForms] : [])].map((item) => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
+          <h4 className={s.eyebrow}>{t.privacy.never}</h4>
+          <ul className={s.cannot}>
+            {t.privacy.neverList.map((item) => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
+          <p>
+            {ctx.writes ? t.privacy.withAiApp : config.aiAnswers ? t.privacy.withAi : t.privacy.noAi} {t.privacy.storage}
+          </p>
+          {ctx.config.sessions && <p>{t.privacy.session}</p>}
+        </div>
+      </details>
       {published.length > 0 && (
         <section className={`${s.block} ${s.stack}`} data-published-privacy>
           <h4>{t.privacy.published}</h4>

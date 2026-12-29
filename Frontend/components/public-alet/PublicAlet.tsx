@@ -498,8 +498,8 @@ export default function PublicAlet({ frame, inlineOnPhones, inApp }: { frame?: F
           </div>
           <div className={s.scope}>
             <p>{t.scope}</p>
-            <button ref={settings} type="button" onClick={() => current.view.name !== "settings" && go({ name: "settings" })} aria-label={t.settings}>
-              {t.settingsShort}
+            <button ref={settings} type="button" onClick={() => current.view.name !== "settings" && go({ name: "settings" })}>
+              {t.settings}
             </button>
           </div>
 
