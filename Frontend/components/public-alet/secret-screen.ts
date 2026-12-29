@@ -17,10 +17,19 @@ const PATTERNS: RegExp[] = [
   /-----BEGIN [A-Z ]*(?:PRIVATE KEY|CERTIFICATE)-----/,
   /\b(?:api[\s_-]?key|secret|access[\s_-]?token|refresh[\s_-]?token)\b\s*(?:is|:|=)\s*\S{6,}/i,
   /[?&](?:token|code|key|secret)=[^&\s]{8,}/i,
+  // The top of a pasted email, which can carry private routing details.
+  /^(?:received: from|dkim-signature:|authentication-results:|arc-seal:|message-id:|return-path:)/im,
+  // An ordinary email copied from a mail app: two or more of its top lines.
+  /^\s*(?:from|sent|to|cc|subject|date):\s*\S.*(?:\r?\n.*){0,3}?\r?\n\s*(?:from|sent|to|cc|subject|date):\s*\S/im,
+  // The same once its lines have been joined into one.
+  /\bfrom:\s*\S.{0,300}?\s(?:to|sent|date|subject):\s*\S/i,
+  /\breceived: from \S|\bdkim-signature:\s*v=|\bauthentication-results:\s*\S|\b(?:message-id|return-path):\s*</i,
   // Payment card length digit runs.
   /\b(?:\d[ -]?){13,19}\b/,
 ];
 
 export function looksLikeSecret(text: string): boolean {
-  return PATTERNS.some((pattern) => pattern.test(text));
+  // The code in a delivery failure is not a secret, and helps to explain it.
+  const checked = text.replace(/\b(?:error|status|bounce|smtp|response)\s+codes?\b/gi, "error");
+  return PATTERNS.some((pattern) => pattern.test(checked));
 }

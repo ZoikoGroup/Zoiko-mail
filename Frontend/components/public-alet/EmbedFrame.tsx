@@ -2,6 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useState } from "react";
+import { ChatBoundary } from "./ChatBoundary";
 
 const PublicAlet = dynamic(() => import("./PublicAlet"), { ssr: false });
 
@@ -35,5 +36,10 @@ export function EmbedFrame() {
     window.parent.postMessage({ source: "zoiko-alet", type: "state", ...state }, "*");
   }, []);
 
-  return <PublicAlet frame={{ sheet, onState }} />;
+  // The website's loader shows its own contact link when told this.
+  return (
+    <ChatBoundary onFail={() => onState({ open: false, available: false })}>
+      <PublicAlet frame={{ sheet, onState }} />
+    </ChatBoundary>
+  );
 }

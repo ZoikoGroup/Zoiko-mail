@@ -20,6 +20,7 @@
   var phone = window.matchMedia("(max-width: 600px)");
   var open = false;
   var known = false;
+  var gone = false;
   var hidden = [];
   var overflow = "";
 
@@ -33,7 +34,13 @@
     var full = open && phone.matches;
     var css = "position:fixed;border:0;margin:0;padding:0;background:transparent;color-scheme:normal;z-index:2147483000;";
     if (!known) css += "right:0;bottom:0;width:1px;height:1px;opacity:0;pointer-events:none;";
-    else if (full) css += "inset:0;width:100%;height:100%;";
+    else if (full) {
+      // Above the phone's keyboard, not behind it.
+      var seen = window.visualViewport;
+      css += seen
+        ? "left:0;top:" + seen.offsetTop + "px;width:100%;height:" + seen.height + "px;"
+        : "inset:0;width:100%;height:100%;";
+    }
     else if (open)
       css +=
         "right:16px;bottom:16px;width:clamp(360px,32vw,440px);height:min(720px,calc(100vh - 32px));" +
@@ -68,11 +75,22 @@
     }
   }
 
+  function keyboard() {
+    if (open && phone.matches) size();
+  }
+
+  // Also when it stops while open: the page must be usable again.
   function giveUp() {
-    if (known) return;
-    known = true;
+    if (gone) return;
+    gone = true;
+    open = false;
+    block(false);
     window.removeEventListener("message", onMessage);
     phone.removeEventListener("change", layout);
+    if (window.visualViewport) {
+      window.visualViewport.removeEventListener("resize", keyboard);
+      window.visualViewport.removeEventListener("scroll", keyboard);
+    }
     frame.remove();
     if (!/^(https:|mailto:)/i.test(contact)) return;
     var link = document.createElement("a");
@@ -99,9 +117,15 @@
   function start() {
     window.addEventListener("message", onMessage);
     phone.addEventListener("change", layout);
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener("resize", keyboard);
+      window.visualViewport.addEventListener("scroll", keyboard);
+    }
     size();
     document.body.appendChild(frame);
-    setTimeout(giveUp, 15000);
+    setTimeout(function () {
+      if (!known) giveUp();
+    }, 15000);
   }
 
   if (document.body) start();

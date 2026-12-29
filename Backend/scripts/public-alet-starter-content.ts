@@ -1,19 +1,23 @@
-import type { CreateContentInput } from "../src/modules/public-alet/public-alet.schema.js";
+import { PRODUCT_GUIDES } from "./public-alet-product-guides.js";
+import type { ContentBody, CreateContentInput } from "../src/modules/public-alet/public-alet.schema.js";
 
 /**
  * Starter wording for the public chatbot, written from what the code does.
  *
  * DRAFTS. Nobody has approved these for publication: each one needs a content
  * owner to check it against production, and a second person to approve it.
- * There is deliberately nothing here about prices, certifications, uptime or
- * where data is stored, because no approved source for those exists.
+ * There is deliberately nothing here about prices, provider support, service
+ * status, certifications or where data is stored, because no approved source
+ * for those exists. Staff add them in the console.
  */
-type Item = Omit<CreateContentInput, "body" | "expiresAt" | "displayRank"> & {
+type Item = Omit<CreateContentInput, "kind" | "body" | "expiresAt" | "displayRank" | "owner" | "requires"> & {
+  kind: "GUIDE" | "CLAIM";
   displayRank?: number;
-  body: Partial<CreateContentInput["body"]>;
+  body: Partial<ContentBody>;
 };
 
 export const STARTER_CONTENT: Item[] = [
+  ...PRODUCT_GUIDES,
   {
     key: "what-is-zoiko-mail",
     kind: "GUIDE",
@@ -28,7 +32,7 @@ export const STARTER_CONTENT: Item[] = [
         "Each organization has its own workspace, and an administrator decides who can join it and what they can do.",
       ],
       linkKeys: ["create_workspace"],
-      aliases: ["features", "overview", "product", "about", "email platform", "work graph"],
+      aliases: ["what is zoiko mail", "about zoiko mail", "features", "overview", "product", "about", "email platform", "work graph"],
     },
     evidence: "Frontend/lib/help-content.ts (work-graph, tasks, contacts, calendar-basics); Backend/src/modules/workgraph.",
   },
@@ -58,7 +62,7 @@ export const STARTER_CONTENT: Item[] = [
     body: {
       paragraphs: ["Do this if your organization is not on Zoiko Mail yet. If a colleague already invited you, accept the invitation instead."],
       steps: [
-        "Open secure sign-up using the button below.",
+        "On the admin console sign-in page, choose Register.",
         "Enter your name and email address and choose a password.",
         "Type the code we email you to confirm the address is yours.",
         "Name your workspace. The person who creates a workspace becomes its owner.",
@@ -102,7 +106,7 @@ export const STARTER_CONTENT: Item[] = [
       ],
       steps: [
         "Sign in to your Zoiko Mail workspace.",
-        "Open Connected accounts and choose Google or Microsoft.",
+        "Under Settings, open Connected Mailboxes and choose Google or Microsoft.",
         "Sign in on Google's or Microsoft's own page and review the access being requested.",
         "Return to Zoiko Mail and check that the account is listed as connected.",
       ],
@@ -136,22 +140,96 @@ export const STARTER_CONTENT: Item[] = [
     evidence: "Backend/src/modules/domain; Backend/tests/domain.test.ts, dns-records.test.ts. High risk: needs a mail engineer's review.",
   },
   {
+    key: "sign-in",
+    kind: "GUIDE",
+    topic: "account",
+    displayRank: 5,
+    title: "Sign in to Zoiko Mail",
+    summary: "Open your mailbox with your email address and password.",
+    body: {
+      steps: [
+        "Open the sign-in page.",
+        "Enter your email address and your password.",
+        "To stay signed in on your own device, tick Remember me for 30 days.",
+        "Choose Log In.",
+        "If you belong to more than one workspace, choose the one to open.",
+      ],
+      paragraphs: [
+        "Your mailbox opens once you are signed in.",
+        "Owners and administrators sign in to their console from the admin console link below the sign-in form.",
+        "Leave Remember me unticked on a shared computer.",
+      ],
+      warning: "Enter your password only on the sign-in page, never in this chat.",
+      linkKeys: ["sign_in"],
+      aliases: ["log in", "login", "how to sign in", "how to log in", "signin", "open my mailbox", "get into my account", "remember me", "stay signed in", "keep me signed in", "auto sign in", "automatic sign in", "auto login"],
+    },
+    evidence: "Frontend/components/auth/forms/LoginForm.tsx; Frontend/app/help/page.tsx; Frontend/e2e/member-login.spec.ts.",
+  },
+  {
+    key: "cannot-sign-in",
+    kind: "GUIDE",
+    topic: "account",
+    displayRank: 15,
+    title: "If you can't sign in",
+    summary: "What to check when your password or account is not accepted.",
+    body: {
+      steps: [
+        "Check your email address for typing mistakes.",
+        "Choose the eye beside the password to see what you typed, and check that Caps Lock is off.",
+        "If the password is still not accepted, choose Forgot password on the sign-in page and set a new one.",
+        "If you are an owner or administrator, use the admin console link below the sign-in form.",
+      ],
+      paragraphs: [
+        "If the page says that your account does not have access to the Member workspace, ask your workspace administrator to enable it.",
+      ],
+      warning: "Never type your password or a code in this chat.",
+      linkKeys: ["sign_in", "contact_support"],
+      aliases: ["cannot sign in", "can't log in", "cannot log in", "login problem", "login not working", "password not working", "wrong password", "password not accepted", "locked out", "access denied"],
+    },
+    evidence: "Frontend/components/auth/forms/LoginForm.tsx; Frontend/lib/member-sign-in.ts; Frontend/e2e/member-login.spec.ts.",
+  },
+  {
+    key: "sign-in-with-google-or-microsoft",
+    kind: "GUIDE",
+    topic: "account",
+    displayRank: 25,
+    title: "Sign in with Google or Microsoft",
+    summary: "Use an account you already have, where it is offered.",
+    body: {
+      steps: [
+        "On the sign-in page, choose Continue with Google or Continue with Microsoft.",
+        "Choose the account that uses the same email address as your Zoiko Mail account.",
+      ],
+      paragraphs: [
+        "These buttons work only where they have been set up. If one is missing, sign in with your email address and password.",
+        "Signing in this way is not the same as connecting a Gmail or Microsoft 365 mailbox.",
+      ],
+      warning: "Type your Google or Microsoft password only on Google's or Microsoft's own page.",
+      linkKeys: ["sign_in"],
+      aliases: ["continue with google", "continue with microsoft", "google sign in", "google login", "microsoft login", "sign in with google", "sign in with microsoft", "sso", "single sign-on"],
+    },
+    evidence: "Frontend/app/help/page.tsx; Frontend/components/auth/GoogleSignInButton.tsx, MicrosoftSignInButton.tsx.",
+  },
+  {
     key: "forgot-your-password",
     kind: "GUIDE",
     topic: "account",
     displayRank: 10,
     title: "I forgot my password",
-    summary: "Reset it from the sign-in page.",
+    summary: "How to choose a new one with a code we email you.",
     body: {
       steps: [
         "On the sign-in page, choose Forgot password.",
         "Enter your account email address.",
         "Enter the code we email you, then choose a new password.",
       ],
-      paragraphs: ["If the email does not arrive within a few minutes, check your spam folder."],
+      paragraphs: [
+        "If the email does not arrive within a few minutes, check your spam folder.",
+        "If you are signed in and know your current password, open Profile under Settings and choose Change password instead.",
+      ],
       warning: "We will never ask for your password or code in this chat or by email.",
       linkKeys: ["sign_in"],
-      aliases: ["reset password", "cannot sign in", "locked out", "login problem"],
+      aliases: ["reset password", "new password", "lost password"],
     },
     evidence: "Frontend/app/help/page.tsx; Backend/tests/auth.account-security.test.ts.",
   },
@@ -168,7 +246,7 @@ export const STARTER_CONTENT: Item[] = [
         "Owners and administrators open their console from the admin console link below the sign-in form.",
       ],
       linkKeys: ["sign_in"],
-      aliases: ["admin login", "member login", "access denied", "console"],
+      aliases: ["admin login", "member login", "console"],
     },
     evidence: "Frontend/app/help/page.tsx; Backend/tests/member-login.test.ts.",
   },
@@ -219,11 +297,11 @@ export const STARTER_CONTENT: Item[] = [
     body: {
       paragraphs: [
         "This chat shows published information only. It cannot open a mailbox, look up an account or see a workspace, even if you are signed in to Zoiko Mail in another tab.",
-        "What you type is used to search our published guides. The chat does not save it.",
+        "What you type is used to search our published guides. When AI answers are on, your question is also sent to an AI provider to write the answer. The chat does not save it.",
       ],
       linkKeys: ["privacy_notice"],
     },
-    evidence: "Backend/src/modules/public-alet (no session or message storage; no tenant or mail imports); Backend/tests/public-alet.test.ts. Privacy must also confirm hosting and proxy logs.",
+    evidence: "Backend/src/modules/public-alet (no message storage; no tenant or mail imports; a guest session, if turned on, holds only a random code); Backend/tests/public-alet.test.ts. Privacy must also confirm hosting and proxy logs.",
   },
   {
     key: "email-authentication-standards",
@@ -253,6 +331,7 @@ export const STARTER_CONTENT: Item[] = [
       paragraphs: [
         "The assistant inside a Zoiko Mail workspace is separate from this public chat. It can prepare drafts and suggestions for a signed-in person to check, and it does not send email on its own.",
       ],
+      aliases: ["send emails by itself", "automatic", "autonomous", "alet"],
     },
     evidence: "Backend/tests/ai.no-autonomous-send.test.ts; Frontend/lib/help-content.ts (alet).",
   },
@@ -268,5 +347,195 @@ export const STARTER_CONTENT: Item[] = [
       background: ["A second step means that a stolen password is not enough on its own to open an account."],
     },
     evidence: "Backend/src/modules/auth/mfa.service.ts; Backend/tests/mfa.test.ts. Whether it is mandatory depends on a setting, so that is not claimed.",
+  },
+  {
+    key: "cannot-send",
+    kind: "GUIDE",
+    topic: "troubleshooting",
+    displayRank: 10,
+    title: "If you can't send email",
+    summary: "Safe checks for a message that stays unsent or comes back.",
+    body: {
+      paragraphs: [
+        "There are several possible causes. These are things you can check yourself; nothing here has looked at your account.",
+      ],
+      steps: [
+        "Check that your device is online and that the page has finished loading.",
+        "Look in Scheduled. A message with a send time waits there, and you can change the time or cancel it.",
+        "Read each recipient's address for a missing letter, a space or a wrong ending.",
+        "If a message came back, read the notice. It usually says whether the address does not exist, the mailbox is full or the message was refused.",
+        "Ask your workspace administrator whether sending is allowed for your mailbox.",
+      ],
+      warning: "Do not paste private emails, full headers, passwords or codes into this chat.",
+      linkKeys: ["sign_in", "contact_support"],
+      aliases: ["not sending", "stuck", "bounce", "bounced", "returned", "undelivered", "failed to send", "outbox"],
+    },
+    evidence: "Frontend/lib/help-content.ts (Scheduled); general email practice. Needs a mail engineer's review.",
+  },
+  {
+    key: "cannot-receive",
+    kind: "GUIDE",
+    topic: "troubleshooting",
+    displayRank: 20,
+    title: "If email is not arriving",
+    summary: "Safe checks for expected messages that have not arrived.",
+    body: {
+      paragraphs: [
+        "There are several possible causes. These are things you can check yourself; nothing here has looked at your mailbox.",
+      ],
+      steps: [
+        "Look in Spam and Quarantine. Filtered mail waits there.",
+        "If you read this mailbox in more than one app, see whether the message shows in another one.",
+        "Check your storage. A full mailbox cannot take new mail.",
+        "Ask the sender to check the address they used, and whether they received a notice that it failed.",
+        "If nobody at your domain is receiving mail, ask your administrator to check the domain's records inside the workspace.",
+      ],
+      warning: "Do not paste private emails, full headers, passwords or codes into this chat.",
+      linkKeys: ["sign_in", "contact_support"],
+      aliases: ["not receiving", "missing email", "missing messages", "spam", "junk", "quarantine", "delayed", "late"],
+    },
+    evidence: "Frontend/lib/help-content.ts (missing mail answer: Spam, Quarantine, storage). Needs a mail engineer's review.",
+  },
+  {
+    key: "email-error-codes",
+    kind: "GUIDE",
+    topic: "troubleshooting",
+    displayRank: 25,
+    title: "What email error codes usually mean",
+    summary: "How to read the code in a delivery failure notice.",
+    body: {
+      background: [
+        "A code that starts with 4 usually means a temporary problem. The sending server normally tries again by itself.",
+        "A code that starts with 5 usually means a permanent refusal. Sending the same message again rarely helps.",
+        "5.1.1 usually means that the address does not exist. Check it for typing mistakes.",
+        "5.2.2 usually means that the recipient's mailbox is full.",
+        "Codes that start with 5.7 usually mean that a security rule refused the message, often because of the sending domain's records.",
+      ],
+      paragraphs: [
+        "The receiving server chooses the code and the words beside it, so its own explanation matters more than this list. This chat cannot see your message or its delivery record.",
+      ],
+      steps: [],
+      warning: "Share the code only. Do not paste the whole notice, private emails or full headers into this chat.",
+      linkKeys: ["contact_support"],
+      aliases: ["error code", "bounce", "bounced", "ndr", "smtp", "undeliverable", "rejected", "550", "421", "delivery failure"],
+    },
+    evidence: "RFC 5321 and RFC 3463 (reply and enhanced status codes). Needs a mail engineer's review.",
+  },
+  {
+    key: "cannot-connect",
+    kind: "GUIDE",
+    topic: "troubleshooting",
+    displayRank: 30,
+    title: "If a mailbox won't connect",
+    summary: "Safe checks when linking a Google or Microsoft mailbox fails.",
+    body: {
+      steps: [
+        "Start from Connected Mailboxes under Settings in Zoiko Mail, not from a link in an email.",
+        "Check that you are signing in to the mailbox you mean to connect. A browser often picks another account.",
+        "If the Google or Microsoft page says an administrator must approve it, send that message to whoever manages your organization's account.",
+        "Review the access being requested, and cancel if it is not what you expected.",
+        "Try once more in a new browser window. If it still fails, note the message shown and contact support.",
+      ],
+      warning: "Type your Google or Microsoft password only on Google's or Microsoft's own page. Never share a password, app password or code in this chat.",
+      linkKeys: ["sign_in", "contact_support"],
+      aliases: ["connection failed", "link account", "admin approval", "consent", "gmail error", "outlook error", "smtp", "imap"],
+    },
+    evidence: "Backend/src/modules/connector; Frontend/lib/help-content.ts. Confirm the connector is enabled in production.",
+  },
+  {
+    key: "domain-authentication",
+    kind: "GUIDE",
+    topic: "troubleshooting",
+    displayRank: 40,
+    title: "SPF, DKIM and DMARC for your domain",
+    summary: "What each one does, and how to check yours safely.",
+    body: {
+      background: [
+        "An MX record names the servers that receive mail for a domain. It decides where mail arrives, and is separate from the three below.",
+        "SPF is one DNS record that lists which servers may send mail for a domain. A domain must not have more than one SPF record, and it can cause at most ten further DNS lookups.",
+        "DKIM signs each message. Its public key is a DNS record at a name your email provider gives you, and the private key stays with the provider.",
+        "DMARC checks that the visible sender matches the domain that passed SPF or DKIM, and says what to do when it does not. Passing DMARC does not guarantee that a message reaches the inbox.",
+      ],
+      paragraphs: ["The exact records are shown inside your workspace. This chat cannot see your domain and will not suggest values for it."],
+      steps: [
+        "Find out who manages your domain's DNS.",
+        "An owner or administrator opens the domain in the workspace and compares each record with what is published.",
+        "Keep every service that sends mail for you in mind before changing anything, such as invoices or newsletters.",
+        "Change one record at a time, and check it from the workspace. DNS changes can take time to spread.",
+      ],
+      warning: "Never share a DKIM private key. A wrong record can stop your email being accepted.",
+      linkKeys: ["spf_standard", "dkim_standard", "dmarc_standard", "sign_in"],
+      aliases: ["dns record", "alignment", "selector", "spoofing", "authentication failed", "txt record"],
+    },
+    evidence: "RFC 7208 sections 3.2 and 4.6.4, RFC 6376, RFC 9989 (checked current at rfc-editor.org, December 2026); Backend/src/modules/domain. Needs a mail engineer's review.",
+  },
+  {
+    key: "prepare-to-connect",
+    kind: "GUIDE",
+    topic: "moving",
+    displayRank: 10,
+    title: "Prepare to connect a mailbox",
+    summary: "What to have ready. Your mail stays with your provider.",
+    body: {
+      background: ["Two different services are involved in most mailboxes: IMAP, or the provider's own connection, reads mail, and SMTP sends it. Being able to read a mailbox does not mean that sending through it works."],
+      paragraphs: ["Connecting gives Zoiko Mail access to a mailbox you already have. It does not move your messages or replace your provider."],
+      steps: [
+        "Know which mailbox you want to connect, and be able to sign in to it.",
+        "Ask whoever manages your organization's email whether they need to approve the connection.",
+        "Decide who in your team needs access.",
+      ],
+      linkKeys: ["sign_in"],
+      aliases: ["checklist", "before connecting"],
+    },
+    evidence: "Backend/src/modules/connector (read-only scopes). Confirm in production.",
+  },
+  {
+    key: "prepare-to-migrate",
+    kind: "GUIDE",
+    topic: "moving",
+    displayRank: 20,
+    title: "Prepare to move email history",
+    summary: "Guidance only. Nothing is moved from this chat.",
+    body: {
+      background: [
+        "Moving email copies existing messages from one provider to another. IMAP can read messages and folders; it does not carry calendars, contacts, rules or shared mailbox permissions.",
+        "How long it takes depends on the providers, the size of the mailboxes and how the move is planned.",
+      ],
+      steps: [
+        "List the mailboxes, shared mailboxes and aliases you have, and roughly how large they are.",
+        "Decide how far back you need.",
+        "If any mail is under a legal hold or a retention rule, ask your legal or compliance team before anything is copied or removed. A chat cannot decide this.",
+        "List what is not email: calendars, contacts, tasks, rules and permissions. Plan each one separately.",
+        "Confirm who controls the domain's DNS and who can approve changes.",
+        "Plan a small trial first, and compare message counts between the two sides.",
+        "Plan the cutover: when MX records change, who is told, and how to go back if something is wrong.",
+        "Keep the old provider running until the result has been checked.",
+      ],
+      warning: "Do not cancel your current provider or change MX records until the move has been planned and tested.",
+      linkKeys: ["contact_support"],
+      aliases: ["migrate", "migration", "transfer", "import history", "switch provider", "rollback"],
+    },
+    evidence: "General migration practice only. It does not say that Zoiko Mail offers a migration service: none is approved. Needs a mail engineer's review.",
+  },
+  {
+    key: "prepare-to-host",
+    kind: "GUIDE",
+    topic: "moving",
+    displayRank: 30,
+    title: "Prepare to host your domain's email",
+    summary: "What to settle before mail for your domain is delivered somewhere new.",
+    body: {
+      background: ["MX records decide which provider receives mail for a domain. Changing them affects everyone who uses that domain."],
+      steps: [
+        "Confirm that your organization owns the domain, and who can change its DNS.",
+        "Write down every current MX, SPF, DKIM and DMARC record.",
+        "List every person, shared address and service that uses the domain.",
+        "Agree when the change happens, who checks that mail arrives, and how to go back.",
+      ],
+      warning: "Changing MX records can stop mail arriving at your current provider. Do not change them from a chat.",
+      linkKeys: ["contact_support"],
+      aliases: ["hosting", "mx records", "domain email", "cutover"],
+    },
+    evidence: "General DNS practice. It does not say that hosting is available: confirm that separately. Needs a mail engineer's review.",
   },
 ];

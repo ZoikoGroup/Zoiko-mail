@@ -1,12 +1,13 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import request from "supertest";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app.js";
 import { env } from "../src/config/env.js";
 import { prisma } from "../src/config/prisma.js";
 import { searchGroups } from "../src/modules/public-alet/public-alet.service.js";
 import { createContentSchema } from "../src/modules/public-alet/public-alet.schema.js";
+import { guestSessions } from "../src/modules/public-alet/public-alet.sessions.js";
 import { looksLikeSecret } from "../src/modules/public-alet/secret-screen.js";
 import { STARTER_CONTENT } from "../scripts/public-alet-starter-content.js";
 import { authHeader, platformSignIn, registerUser } from "./helpers.js";
@@ -28,6 +29,7 @@ const wording = (over: Record<string, unknown> = {}) => ({
   summary: "How connecting works.",
   body: { paragraphs: ["Connecting is done inside your workspace."], aliases: ["exchange"] },
   evidence: "Test evidence, not a real source.",
+  owner: "Test content team",
   ...over,
 });
 
@@ -53,8 +55,9 @@ async function seedPublished(over: Record<string, unknown> = {}, version: Record
       title: input.title,
       summary: input.summary,
       body: input.body,
-      searchText: [input.title, input.summary, ...input.body.paragraphs, ...input.body.aliases].join("\n"),
+      searchText: [input.title, input.summary, ...("paragraphs" in input.body ? [...input.body.paragraphs, ...input.body.aliases] : [])].join("\n"),
       evidence: input.evidence,
+      requires: input.requires,
       status: "PUBLISHED",
       publishedAt: new Date(),
       ...version,
@@ -176,8 +179,10 @@ describe("search", () => {
 
   it("refuses a tenant, role or mailbox sent by the visitor", async () => {
     for (const extra of [{ tenantId: "x" }, { role: "OWNER" }, { mailboxId: "x" }]) {
-      await search({ query: "microsoft", ...extra }).expect(400);
+      const refused = await search({ query: "microsoft", ...extra }).expect(403);
+      expect(refused.body.error.code).toBe("GUEST_SCOPE_DENIED");
     }
+    await search({ query: "microsoft", surprise: 1 }).expect(400);
   });
 
   it("limits each visitor separately", async () => {
@@ -193,11 +198,62 @@ describe("search", () => {
     const send = (body: string) =>
       request(app).post(`${PUBLIC}/help/search`).set("Content-Type", "application/json").send(body);
     await send("{").expect(400);
-    await send(JSON.stringify({ query: "a".repeat(6000) })).expect(413);
+    await send(JSON.stringify({ query: "a".repeat(30_000) })).expect(413);
+  });
+});
+
+describe("finding the right thing", () => {
+  it("copes with a typing mistake, and says so", async () => {
+    await seedPublished({ key: "g-ms", topic: "connections" });
+    const found = (await search({ query: "conecting micosoft" }, "203.0.113.61").expect(200)).body.data;
+    expect(found.results[0].key).toBe("g-ms");
+    expect(found.corrected).toBe("connecting microsoft");
+    expect((await search({ query: "mircosoft" }, "203.0.113.63")).body.data.corrected).toBe("microsoft");
+    expect((await search({ query: "microsoft" }, "203.0.113.62")).body.data.corrected).toBeNull();
+  });
+
+  it("points a question with its own screen there, with the AI off", async () => {
+    for (const [query, route] of [["how much is it", "plans"], ["my account was hacked", "security"], ["are you SOC 2 certified", "trust"], ["do you support gmail", "moving"], ["what is spf", null]]) {
+      expect((await search({ query }, "203.0.113.63")).body.data.route).toBe(route);
+    }
+  });
+
+  it("hides wording about a feature that is off here, everywhere", async () => {
+    await seedPublished({ key: "g-domain", topic: "domains", requires: "custom_domain" });
+    env.FLAG_CUSTOM_DOMAIN_ENABLED = true;
+    expect((await search({ query: "microsoft" }, "203.0.113.64")).body.data.results).toHaveLength(1);
+    env.FLAG_CUSTOM_DOMAIN_ENABLED = false;
+    expect((await search({ query: "microsoft" }, "203.0.113.65")).body.data.results).toEqual([]);
+    expect((await request(app).get(`${PUBLIC}/help/topics`)).body.data.topics).toEqual([]);
+    await request(app).get(`${PUBLIC}/help/articles/g-domain`).expect(410);
+  });
+
+  it("says which kept items may still be shown", async () => {
+    await seedPublished({ key: "g-live", topic: "features" });
+    const ask = (refs: string[]) => request(app).post(`${PUBLIC}/help/current`).send({ refs });
+    expect((await ask(["g-live@1", "g-live@2", "g-none@1"]).expect(200)).body.data.current).toEqual(["g-live@1"]);
+    await ask([]).expect(400);
+  });
+
+  it("says when each reply was made and never puts a visitor's words in the log", async () => {
+    const { logger } = await import("../src/config/logger.js");
+    const lines: unknown[] = [];
+    const spies = (["info", "warn", "error", "debug"] as const).map((level) => vi.spyOn(logger, level).mockImplementation(((...a: unknown[]) => void lines.push(a)) as never));
+    const reply = await search({ query: "my password is Canary-7731" }, "203.0.113.66").expect(400);
+    await search({ query: "canaryword question" }, "203.0.113.67").expect(200);
+    spies.forEach((s) => s.mockRestore());
+    expect(Date.parse(reply.body.serverTime)).toBeGreaterThan(Date.now() - 60_000);
+    expect(JSON.stringify(lines)).not.toMatch(/canary/i);
   });
 });
 
 describe("secret screening", () => {
+  it("stops an ordinary email pasted from a mail app, but not a sentence", () => {
+    expect(looksLikeSecret("From: Ann <ann@example.com>\nTo: Bo\nSubject: Offer")).toBe(true);
+    expect(looksLikeSecret("Subject: folders are missing")).toBe(false);
+    expect(looksLikeSecret("I moved mail from: work\nand it is fine")).toBe(false);
+  });
+
   it.each(["my password is hunter22", "code 482913", "otp: 123456", "Bearer abcdefghijklmnop", "4111 1111 1111 1111", "sk-abcdefghijklmnopqrstuv"])(
     "stops %s",
     (text) => expect(looksLikeSecret(text)).toBe(true)
@@ -242,13 +298,42 @@ describe("approval", () => {
     await request(app).get(STAFF).set(authHeader(owner.accessToken)).expect(403);
   });
 
+  it("needs a named owner and a review date on everything", async () => {
+    const author = await staff("SUPER_ADMIN");
+    const reviewer = await staff("SUPER_ADMIN");
+    const make = async (over: object, item: object = { kind: "CLAIM", topic: "privacy" }) => (await author.call("post", "/content", { key: `c-${uid()}`, ...item, ...wording(over as Record<string, unknown>) }).expect(201)).body.data.id as string;
+    await author.call("post", `/versions/${await make({ owner: null })}/submit`).expect(409);
+    for (const item of [undefined, { kind: "GUIDE", topic: "features" }]) {
+      const undated = await make({}, item);
+      await author.call("post", `/versions/${undated}/submit`).expect(200);
+      await reviewer.call("post", `/versions/${undated}/approve`).expect(409);
+    }
+    const dated = await make({ expiresAt: new Date(Date.now() + 86_400_000).toISOString() });
+    await author.call("post", `/versions/${dated}/submit`).expect(200);
+    await reviewer.call("post", `/versions/${dated}/approve`).expect(200);
+    const { audits } = (await author.call("get", "/").expect(200)).body.data;
+    expect(audits[0].actor).toContain("@");
+  });
+
+  it("leads from a withdrawn guide to its replacement, once that is published", async () => {
+    const agent = await staff("SUPPORT");
+    const { id } = await seedPublished({ key: "g-old", topic: "features" });
+    await agent.call("post", `/versions/${id}/withdraw`, { reason: "Replaced", replacementKey: "g-none" }).expect(409);
+    await seedPublished({ key: "g-new", topic: "features", title: "The new guide" });
+    await agent.call("post", `/versions/${id}/withdraw`, { reason: "Replaced", replacementKey: "g-new" }).expect(200);
+    const read = async () => (await request(app).get(`${PUBLIC}/help/articles/g-old`).expect(410)).body.error.details;
+    expect(await read()).toEqual({ replacement: { key: "g-new", title: "The new guide" } });
+    await prisma.publicAletContentVersion.updateMany({ where: { content: { key: "g-new" } }, data: { status: "WITHDRAWN" } });
+    expect((await read())?.replacement).toBeUndefined();
+  });
+
   it("takes two people to publish, and withdrawal is immediate", async () => {
     const author = await staff("SUPER_ADMIN");
     const reviewer = await staff("SUPER_ADMIN");
     const agent = await staff("SUPPORT");
     const key = `guide-${uid()}`;
 
-    const created = await author.call("post", "/content", { key, kind: "GUIDE", topic: "connections", ...wording() }).expect(201);
+    const created = await author.call("post", "/content", { key, kind: "GUIDE", topic: "connections", ...wording({ expiresAt: new Date(Date.now() + 86_400_000).toISOString() }) }).expect(201);
     const id = created.body.data.id as string;
     await reviewer.call("post", `/versions/${id}/publish`).expect(409);
     await author.call("post", `/versions/${id}/submit`).expect(200);
@@ -261,7 +346,7 @@ describe("approval", () => {
     expect(live.body.data.reviewedAt).toBeTruthy();
 
     // A correction replaces the live version only once it is published too.
-    const v2 = await agent.call("post", `/versions/${id}/revise`, wording({ title: "Connect Microsoft 365 mail" })).expect(201);
+    const v2 = await agent.call("post", `/versions/${id}/revise`, wording({ title: "Connect Microsoft 365 mail" , expiresAt: new Date(Date.now() + 86_400_000).toISOString() })).expect(201);
     await agent.call("post", `/versions/${id}/revise`, wording()).expect(409);
     const id2 = v2.body.data.id as string;
     await agent.call("post", `/versions/${id2}/submit`).expect(200);
@@ -273,7 +358,7 @@ describe("approval", () => {
     await agent.call("post", `/versions/${id2}/withdraw`, { reason: "Steps are wrong" }).expect(200);
     const gone = await request(app).get(`${PUBLIC}/help/articles/${key}`).expect(410);
     expect(gone.body.error.code).toBe("SOURCE_WITHDRAWN");
-    expect((await search({ query: "microsoft" })).body.data.results).toEqual([]);
+    expect((await search({ query: "microsoft" }, "203.0.113.90")).body.data.results).toEqual([]);
 
     const events = await prisma.publicAletAuditEvent.findMany({ where: { contentKey: key }, orderBy: { createdAt: "asc" } });
     expect(events.map((e) => e.eventType)).toEqual([
@@ -343,7 +428,159 @@ describe("isolation", () => {
     const rows = await prisma.$queryRaw<Array<{ target: string }>>`
       SELECT confrelid::regclass::text AS target FROM pg_constraint
       WHERE contype = 'f' AND conrelid::regclass::text LIKE 'public_alet_%'`;
-    expect(rows.map((r) => r.target)).toEqual(["public_alet_content"]);
+    expect(rows.map((r) => r.target).sort()).toEqual(["public_alet_content", "public_alet_content_versions", "public_alet_sessions"]);
+  });
+});
+
+describe("isolation of the chat window", () => {
+  const dir = resolve(process.cwd(), "../Frontend/components/public-alet");
+  const files = readdirSync(dir).filter((file) => /\.tsx?$/.test(file));
+
+  it("uses none of the app's code that knows who is signed in", () => {
+    const allowed = new Set(["react", "react-dom", "lucide-react", "next/dynamic", "next/navigation", "@/lib/config"]);
+    for (const file of files) {
+      const source = readFileSync(resolve(dir, file), "utf8");
+      const imports = [...source.matchAll(/(?:from|import\()\s*"([^"]+)"/g)].map((m) => m[1]!);
+      expect(imports.filter((path) => !path.startsWith("./") && !allowed.has(path)), file).toEqual([]);
+      expect(source, file).not.toMatch(/localStorage|sessionStorage|document\.cookie|indexedDB/);
+    }
+  });
+
+  it("screens for secrets with the same patterns as the API", () => {
+    const patterns = (path: string) => readFileSync(path, "utf8").replace(/\r/g, "").split("const PATTERNS")[1];
+    expect(patterns(resolve(dir, "secret-screen.ts"))).toBe(
+      patterns(resolve(process.cwd(), "src/modules/public-alet/secret-screen.ts"))
+    );
+  });
+});
+
+describe("guest sessions", () => {
+  const start = (body: object = {}) => request(app).post(`${PUBLIC}/sessions`).send(body);
+  const end = (token: string) => request(app).delete(`${PUBLIC}/sessions/current`).set("X-Alet-Session", token);
+  const rows = () => prisma.publicAletSession.findMany();
+
+  beforeEach(async () => {
+    env.PUBLIC_ALET_SESSION_MINUTES = 30;
+    await prisma.publicAletSession.deleteMany();
+  });
+
+  it("creates none until somebody has decided how long they last", async () => {
+    env.PUBLIC_ALET_SESSION_MINUTES = undefined;
+    expect((await request(app).get(`${PUBLIC}/config`)).body.data.sessions).toBe(false);
+    await start().expect(503);
+    expect(await rows()).toEqual([]);
+  });
+
+  it("stores a hash and nothing about the visitor", async () => {
+    const res = await start().set("User-Agent", "Canary-Browser").set("X-Forwarded-For", "198.51.100.77").expect(201);
+    const [row] = await rows();
+    expect(Object.keys(row!).sort()).toEqual(["createdAt", "expiresAt", "id", "locale", "questions", "tokenHash"]);
+    expect(JSON.stringify(row)).not.toMatch(/Canary|198\.51/);
+    expect(JSON.stringify(row)).not.toContain(res.body.data.token);
+  });
+
+  it("refuses a role, tenant or unreviewed language", async () => {
+    for (const body of [{ tenantId: "x" }, { role: "OWNER" }]) await start(body).expect(403);
+    await start({ locale: "xx-XX" }).expect(400);
+  });
+
+  it("opens no part of the signed-in product", async () => {
+    const { token } = (await start().expect(201)).body.data;
+    for (const path of ["/api/v1/auth/me", "/api/v1/mail/messages", "/api/v1/support/platform/public-alet"]) {
+      await request(app).get(path).set(authHeader(token)).set("X-Alet-Session", token).expect(401);
+    }
+  });
+
+  it("deletes the record on ending, answers the same for any token, and works while stopped", async () => {
+    const { token } = (await start().expect(201)).body.data;
+    env.PUBLIC_ALET_ENABLED = false;
+    const first = await end(token).expect(200);
+    const again = await end(token).expect(200);
+    const invented = await end(`pa_${"x".repeat(43)}`).expect(200);
+    expect(again.body.data).toEqual(first.body.data);
+    expect(invented.body.data).toEqual(first.body.data);
+    expect(await rows()).toEqual([]);
+  });
+
+  it("removes expired sessions and leaves current ones", async () => {
+    await start().expect(201);
+    await prisma.publicAletSession.create({ data: { tokenHash: "old", locale: "en-US", expiresAt: new Date(Date.now() - 1) } });
+    expect(await guestSessions.deleteExpired()).toBe(1);
+    expect(await rows()).toHaveLength(1);
+  });
+});
+
+describe("doing something once", () => {
+  const KEY_ONE = "7b0b1f0e-6a55-4c5e-9d6b-3f6d5a1c0001";
+  let token = "";
+  // Stands in for a submission: a write the action makes through `tx`.
+  const work = async (tx: { publicAletSwitch: typeof prisma.publicAletSwitch }) => {
+    const key = `made-${uid()}`;
+    await tx.publicAletSwitch.create({ data: { key, reason: "test record", updatedByUserId: KEY_ONE } });
+    return { reference: key };
+  };
+  const made = () => prisma.publicAletSwitch.count({ where: { key: { startsWith: "made-" } } });
+  const send = (over: Partial<Parameters<typeof guestSessions.once>[0]> = {}, act = work) =>
+    guestSessions.once({ token, action: "test", key: KEY_ONE, input: { topic: "a" }, ...over }, act);
+
+  beforeEach(async () => {
+    env.PUBLIC_ALET_SESSION_MINUTES = 30;
+    await prisma.publicAletSession.deleteMany();
+    token = (await guestSessions.start("en-US")).token;
+  });
+
+  it("makes one record from ten copies sent together", async () => {
+    const results = await Promise.all(Array.from({ length: 10 }, () => send()));
+    expect(await made()).toBe(1);
+    expect(new Set(results.map((r) => r.receipt.reference)).size).toBe(1);
+    expect(results.filter((r) => !r.repeated)).toHaveLength(1);
+  });
+
+  it("refuses the same key with different contents", async () => {
+    await send();
+    await expect(send({ input: { topic: "b" } })).rejects.toMatchObject({ statusCode: 409 });
+    await expect(send({ action: "other" })).rejects.toMatchObject({ statusCode: 409 });
+    expect(await made()).toBe(1);
+  });
+
+  it("saves nothing when the work fails, so the same request can be retried", async () => {
+    const failing = async (tx: Parameters<typeof work>[0]) => {
+      await work(tx);
+      throw new Error("lost connection");
+    };
+    await expect(send({}, failing)).rejects.toThrow("lost connection");
+    expect(await made()).toBe(0);
+    expect(await guestSessions.outcome(token, KEY_ONE)).toEqual({ saved: false, receipt: null });
+    expect((await send()).repeated).toBe(false);
+  });
+
+  it("does not say 'not saved' about a request that is still being saved", async () => {
+    let begun = () => {};
+    const started = new Promise<void>((done) => (begun = done));
+    const slow = send({}, async (tx) => {
+      begun();
+      await new Promise((done) => setTimeout(done, 300));
+      return work(tx);
+    });
+    await started;
+    expect((await guestSessions.outcome(token, KEY_ONE)).saved).toBe(true);
+    await slow;
+  });
+
+  it("keeps visitors apart and stores no copy of what was sent", async () => {
+    await send({ input: { note: "canary-text" } });
+    const other = (await guestSessions.start("en-US")).token;
+    expect((await guestSessions.outcome(other, KEY_ONE)).saved).toBe(false);
+    expect(JSON.stringify(await prisma.publicAletAction.findMany())).not.toContain("canary-text");
+  });
+
+  it("refuses an ended or expired session, and forgets its receipts", async () => {
+    await send();
+    await prisma.publicAletSession.updateMany({ data: { expiresAt: new Date(Date.now() - 1) } });
+    await expect(send()).rejects.toMatchObject({ statusCode: 401, code: "GUEST_SESSION_ENDED" });
+    await guestSessions.end(token);
+    await expect(guestSessions.outcome(token, KEY_ONE)).rejects.toMatchObject({ statusCode: 401 });
+    expect(await prisma.publicAletAction.count()).toBe(0);
   });
 });
 
@@ -357,7 +594,9 @@ describe("starter wording", () => {
     expect(await top("I forgot my password")).toBe("forgot-your-password");
     expect(await top("how do I sign up")).toBe("create-a-workspace");
     const stuck = (await search({ query: "can't sign in" }, "203.0.113.50")).body.data.results.map((r: { key: string }) => r.key);
-    expect(stuck).toContain("forgot-your-password");
+    expect(stuck).toContain("cannot-sign-in");
+    const how = (await search({ query: "how to sign in" }, "203.0.113.50")).body.data.results.map((r: { key: string }) => r.key);
+    expect(how.slice(0, 2)).toContain("sign-in");
     expect(await top("use my own domain")).toBe("use-your-own-domain");
     expect(await top("my invitation expired")).toBe("accept-an-invitation");
     expect(await top("are you SOC 2 certified")).toBeUndefined();

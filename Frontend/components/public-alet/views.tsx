@@ -1,233 +1,162 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { AletError, aletApi, type AletConfig, type AletErrorKind, type AletLink, type Article, type GuideSummary } from "./api";
+import { useEffect, useRef, useState } from "react";
+import { ArrowRight, X } from "lucide-react";
+import { aletApi, type AnswerRoute, type Article, type GuideSummary, type Topic } from "./api";
+import { Conversation, RouteHint, Talk } from "./answer";
+import { MovingGoal, MovingView, Plans, Problems, Status } from "./facts";
+import { Rating, ReportForm, RequestForm } from "./forms";
+import { AskTeam, Card, Choice, Fallback, GuideList, IncidentNote, Load, MainChoices, Next, Out, StepMarks, Title, date, screenOn, stillCurrent, useKept, useQuiet, type Preferences, type View, type ViewContext } from "./parts";
 import s from "./public-alet.module.css";
+import { looksLikeSecret } from "./secret-screen";
+import { smallTalk } from "./small-talk";
+import { t } from "./text";
 
-export type View =
-  | { name: "welcome" }
-  | { name: "topics" }
-  | { name: "topic"; id: string; label: string }
-  | { name: "results"; query: string }
-  | { name: "guide"; key: string }
-  | { name: "start" }
-  | { name: "plans" }
-  | { name: "trust" }
-  | { name: "contact" }
-  | { name: "privacy" }
-  | { name: "clear" }
-  | { name: "settings" };
-
-export interface Preferences {
-  reduceMotion: boolean;
-  roomy: boolean;
-  quiet: boolean;
-}
-
-export interface ViewContext {
-  config: AletConfig;
-  framed: boolean;
-  go: (view: View) => void;
-  back: () => void;
-  announce: (message: string) => void;
-  clear: () => void;
-  prefs: Preferences;
-  setPrefs: (prefs: Preferences) => void;
-  /** Lists already loaded, so Back shows the same results without asking again. */
-  saved: Map<string, unknown>;
-}
-
-const PROBLEM: Record<Exclude<AletErrorKind, "SENSITIVE" | "INVALID">, { title: string; text: string }> = {
-  OFFLINE: { title: "Connection interrupted", text: "You appear to be offline. Check your connection, then try again." },
-  RATE_LIMITED: { title: "Too many requests", text: "Please wait a short while, then try again." },
-  OUTAGE: { title: "Chat help is not available right now", text: "This is about the chat only. The links below still work." },
-  SOURCE_REVOKED: { title: "This guide is no longer available", text: "It has been withdrawn, so I won't show an older copy." },
-  UNVERIFIED: { title: "I can't verify that", text: "I couldn't find an approved, published guide for it." },
-};
-
-/** A real link. Inside the website's frame it opens a new tab, and says so. */
-export function Out({ link, framed, primary }: { link: AletLink; framed: boolean; primary?: boolean }) {
-  const email = link.url.startsWith("mailto:");
-  const tab = framed && !email;
-  return (
-    <a
-      className={`${s.button} ${primary ? s.primary : ""}`}
-      href={link.url}
-      {...(tab ? { target: "_blank" } : {})}
-      rel="noopener noreferrer"
-      data-link={link.key}
-    >
-      {link.label}
-      {tab ? " (opens a new tab)" : ""}
-    </a>
-  );
-}
-
-function Fallback({ ctx }: { ctx: ViewContext }) {
-  const { help, support } = ctx.config.links;
-  return (
-    <div className={s.row}>
-      {help && <Out link={help} framed={ctx.framed} />}
-      {support && <Out link={support} framed={ctx.framed} />}
-    </div>
-  );
-}
-
-function Title({ children }: { children: ReactNode }) {
-  return (
-    <h3 tabIndex={-1} data-view-title>
-      {children}
-    </h3>
-  );
-}
-
-function Problem({ kind, ctx, retry }: { kind: AletErrorKind; ctx: ViewContext; retry: () => void }) {
-  const { title, text } = PROBLEM[kind as keyof typeof PROBLEM] ?? PROBLEM.OUTAGE;
-  const final = kind === "SOURCE_REVOKED" || kind === "UNVERIFIED";
-  return (
-    <div className={s.stack} data-problem={kind}>
-      <Title>{title}</Title>
-      <p>{text}</p>
-      <div className={s.row}>
-        {final ? (
-          <button type="button" className={`${s.button} ${s.primary}`} onClick={() => ctx.go({ name: "topics" })}>
-            Browse help topics
-          </button>
-        ) : (
-          <button type="button" className={`${s.button} ${s.primary}`} onClick={retry}>
-            Try again
-          </button>
-        )}
-      </div>
-      <Fallback ctx={ctx} />
-    </div>
-  );
-}
-
-/**
- * Loads a view's data. Nothing retries by itself, and a reply that arrives
- * after the visitor has moved on or cleared the chat is ignored.
- */
-function Load<T>({
-  ctx,
-  id,
-  keep,
-  waiting,
-  load,
-  done,
-  children,
-}: {
-  ctx: ViewContext;
-  id: string;
-  keep?: boolean;
-  waiting: string;
-  load: (signal: AbortSignal) => Promise<T>;
-  done: (data: T) => string;
-  children: (data: T) => ReactNode;
-}) {
-  const [data, setData] = useState<T | null>(() => (keep ? ((ctx.saved.get(id) as T | undefined) ?? null) : null));
-  const [problem, setProblem] = useState<AletErrorKind | null>(null);
-  const [attempt, setAttempt] = useState(0);
-  const latest = useRef({ ctx, load, done });
-  latest.current = { ctx, load, done };
-  const hadData = useRef(data !== null);
-
-  useEffect(() => {
-    if (hadData.current) return;
-    const controller = new AbortController();
-    setProblem(null);
-    latest.current
-      .load(controller.signal)
-      .then((result) => {
-        if (controller.signal.aborted) return;
-        if (keep) latest.current.ctx.saved.set(id, result);
-        setData(result);
-        latest.current.ctx.announce(latest.current.done(result));
-      })
-      .catch((error: unknown) => {
-        if (controller.signal.aborted) return;
-        const kind = error instanceof AletError ? error.kind : "OUTAGE";
-        setProblem(kind);
-        latest.current.ctx.announce((PROBLEM[kind as keyof typeof PROBLEM] ?? PROBLEM.OUTAGE).title);
-      });
-    return () => controller.abort();
-  }, [id, keep, attempt]);
-
-  const retry = useCallback(() => setAttempt((n) => n + 1), []);
-  if (problem) return <Problem kind={problem} ctx={ctx} retry={retry} />;
-  if (data === null) return <p className={s.muted}>{waiting}</p>;
-  return <>{children(data)}</>;
-}
-
-function Card({ title, text, onClick, action }: { title: string; text: string; onClick: () => void; action?: string }) {
-  return (
-    <li>
-      <button type="button" className={s.card} onClick={onClick} data-action={action}>
-        <strong>{title}</strong>
-        <span>{text}</span>
-      </button>
-    </li>
-  );
-}
-
-function GuideList({ guides, ctx }: { guides: GuideSummary[]; ctx: ViewContext }) {
-  return (
-    <ul className={s.cards}>
-      {guides.map((g) => (
-        <Card key={g.key} title={g.title} text={g.summary} onClick={() => ctx.go({ name: "guide", key: g.key })} />
-      ))}
-    </ul>
-  );
-}
+/** Whether the browser asks for English at all. Read here, sent nowhere. */
+const readsEnglish = () => navigator.languages.some((l) => l.toLowerCase().startsWith("en"));
 
 function Welcome({ ctx }: { ctx: ViewContext }) {
   return (
     <>
-      <div className={s.bubble}>
-        <Title>Hi, I’m {ctx.config.name.replace("™", "")}, the Zoiko Mail virtual assistant.</Title>
-        <p style={{ marginBlockStart: 6 }}>
-          I can explain the platform and guide you to product and support information. This public chat cannot access your
-          inbox.
-        </p>
+      <div className={s.greeting}>
+        <Title>{t.welcome.title(ctx.config.name.replace("™", ""))}</Title>
+        <p>{t.welcome.text}</p>
+        {ctx.config.aiAnswers && <p className={s.aiNote}>{ctx.writes ? t.welcome.aiApp : t.welcome.ai}</p>}
+        <button type="button" className={s.link} onClick={() => ctx.go({ name: "privacy" })}>
+          {t.welcome.privacy}
+        </button>
+        {!readsEnglish() && <p>{t.display.noLanguage}</p>}
       </div>
-      <ul className={s.cards} aria-label="What would you like to do?">
-        <Card action="explore_features" title="Explore Zoiko Mail" text="Discover features and workflows" onClick={() => ctx.go({ name: "topics" })} />
-        <Card action="compare_plans" title="Compare plans" text="Find published pricing" onClick={() => ctx.go({ name: "plans" })} />
-        <Card action="security_privacy" title="Security and privacy" text="Understand safeguards and AI controls" onClick={() => ctx.go({ name: "trust" })} />
-        <Card action="contact_team" title="Contact the team" text="Sales and support options" onClick={() => ctx.go({ name: "contact" })} />
-      </ul>
-      <button type="button" className={s.link} onClick={() => ctx.go({ name: "start" })}>
-        New here? See how to get started
-      </button>
+      <h4 id="alet-choices">{t.welcome.choices}</h4>
+      <MainChoices ctx={ctx} labelledBy="alet-choices" />
+      <div>
+        {(["start", "problems", "status", "moving"] as const).filter((name) => screenOn(ctx, name)).map((name) => (
+          <Next key={name} onClick={() => ctx.go({ name })}>
+            {t.welcome[name]}
+          </Next>
+        ))}
+      </div>
     </>
   );
 }
 
+/** Searches the guides themselves. Without AI the box at the foot does this. */
+function Find({ ctx }: { ctx: ViewContext }) {
+  const [words, setWords] = useKept(ctx, "find", "");
+  const [problem, setProblem] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+  return (
+    <form
+      role="search"
+      aria-label={t.topics.search}
+      noValidate
+      onSubmit={(event) => {
+        event.preventDefault();
+        const query = words.replace(/\s+/g, " ").trim();
+        const wrong = query.length < 2 ? t.composer.tooShort : looksLikeSecret(words) ? t.composer.secret : "";
+        setProblem(wrong);
+        if (wrong) input.current?.focus();
+        else ctx.go({ name: "results", query });
+      }}
+    >
+      <label htmlFor="alet-find" className={s.sr}>
+        {t.topics.search}
+      </label>
+      <div className={s.find}>
+        <input
+          ref={input}
+          id="alet-find"
+          type="text"
+          enterKeyHint="search"
+          autoComplete="off"
+          dir="auto"
+          maxLength={200}
+          placeholder={t.composer.placeholder}
+          value={words}
+          onChange={(e) => {
+            setWords(e.target.value);
+            setProblem("");
+          }}
+          aria-invalid={problem ? true : undefined}
+          aria-describedby={problem ? "alet-find-problem" : undefined}
+        />
+        {words && (
+          <button
+            type="button"
+            className={s.icon}
+            onClick={() => {
+              setWords("");
+              setProblem("");
+              input.current?.focus();
+            }}
+            aria-label={t.topics.clear}
+          >
+            <X size={18} aria-hidden />
+          </button>
+        )}
+        <button type="submit" className={s.send} aria-label={t.composer.submit}>
+          <ArrowRight size={20} aria-hidden />
+        </button>
+      </div>
+      {problem && (
+        <p id="alet-find-problem" className={s.problem} role="alert">
+          {problem}
+        </p>
+      )}
+    </form>
+  );
+}
+
+/** The topics the design shows first, in its order. The rest are one press away. */
+const FIRST_TOPICS = ["getting-started", "connections", "domains", "security", "troubleshooting", "features"];
+const byDesign = (topics: Topic[]) => {
+  const place = ({ id }: Topic) => (FIRST_TOPICS.includes(id) ? FIRST_TOPICS.indexOf(id) : FIRST_TOPICS.length);
+  return [...topics].sort((a, b) => place(a) - place(b));
+};
+
 function Topics({ ctx }: { ctx: ViewContext }) {
+  const [all, setAll] = useKept(ctx, "topics:all", false);
   return (
     <Load
       ctx={ctx}
       id="topics"
-      keep
-      waiting="Loading help topics…"
+      waiting={t.topics.loading}
       load={(signal) => aletApi.topics(signal)}
-      done={({ topics }) => (topics.length ? `${topics.length} help topics` : "No published guides yet")}
+      done={({ topics }) => (topics.length ? t.count.topics(topics.length) : t.topics.noneTitle)}
     >
       {({ topics }) =>
         topics.length ? (
           <>
-            <Title>What can I help you find?</Title>
-            <ul className={s.cards}>
-              {topics.map((t) => (
-                <Card key={t.id} title={t.label} text={t.description} onClick={() => ctx.go({ name: "topic", id: t.id, label: t.label })} />
+            <Title>{t.topics.title}</Title>
+            {ctx.config.aiAnswers && <Find ctx={ctx} />}
+            <h4 className={s.eyebrow}>{t.topics.browse}</h4>
+            <ul className={`${s.cards} ${s.tiles}`}>
+              {byDesign(topics).slice(0, all ? undefined : FIRST_TOPICS.length).map((topic) => (
+                <Card
+                  key={topic.id}
+                  title={topic.label}
+                  text={topic.description}
+                  onClick={() => ctx.go({ name: "topic", id: topic.id, label: topic.label })}
+                />
               ))}
             </ul>
-            <p className={s.muted}>I only show guides that Zoiko Mail has published.</p>
+            {topics.length > FIRST_TOPICS.length && (
+              <button type="button" className={s.button} aria-expanded={all} onClick={() => setAll(!all)}>
+                {all ? t.topics.fewer : t.topics.all(topics.length)}
+              </button>
+            )}
+            <p className={s.strip}>{t.topics.note}</p>
+            <p className={s.muted}>
+              {t.topics.lost}{" "}
+              <button type="button" className={s.link} onClick={() => ctx.go({ name: "contact" })}>
+                {t.contact.title}
+              </button>
+            </p>
           </>
         ) : (
           <>
-            <Title>No guides are published yet</Title>
-            <p>I only show approved guides, and there are none to show right now.</p>
+            <Title>{t.topics.noneTitle}</Title>
+            <p>{t.topics.none}</p>
             <Fallback ctx={ctx} />
           </>
         )
@@ -238,13 +167,14 @@ function Topics({ ctx }: { ctx: ViewContext }) {
 
 function TopicView({ ctx, id, label }: { ctx: ViewContext; id: string; label: string }) {
   return (
-    <Load
+    <Load<{ guides: GuideSummary[] }>
       ctx={ctx}
       id={`topic:${id}`}
       keep
-      waiting="Loading guides…"
+      recheck={async (kept, signal) => ({ guides: await stillCurrent(kept.guides, signal) })}
+      waiting={t.topics.loadingGuides}
       load={(signal) => aletApi.topicGuides(id, signal)}
-      done={({ guides }) => `${label}: ${guides.length} ${guides.length === 1 ? "guide" : "guides"}`}
+      done={({ guides }) => `${label}: ${t.count.guides(guides.length)}`}
     >
       {({ guides }) => (
         <>
@@ -256,14 +186,15 @@ function TopicView({ ctx, id, label }: { ctx: ViewContext; id: string; label: st
   );
 }
 
-function NoMatch({ ctx }: { ctx: ViewContext }) {
+function NoMatch({ ctx, question }: { ctx: ViewContext; question?: string }) {
   return (
     <>
-      <p>I couldn’t find a matching published guide, and I won’t guess. Try another word or topic, or contact support.</p>
+      <p>{t.results.noneText}</p>
       <div className={s.row}>
         <button type="button" className={`${s.button} ${s.primary}`} onClick={() => ctx.go({ name: "topics" })}>
-          Browse help topics
+          {t.browse}
         </button>
+        <AskTeam ctx={ctx} message={question} label={question ? t.answer.team : undefined} />
       </div>
       <Fallback ctx={ctx} />
     </>
@@ -271,8 +202,27 @@ function NoMatch({ ctx }: { ctx: ViewContext }) {
 }
 
 function Results({ ctx, query }: { ctx: ViewContext; query: string }) {
-  type Found = { guides: GuideSummary[]; page: number; hasMore: boolean };
-  const id = `results:${query}`;
+  const [topic, setTopic] = useKept(ctx, `results-topic:${query}`, "");
+  const [found, setFound] = useKept(ctx, `results-found:${query}`, false);
+  const talk = smallTalk(query);
+  if (talk) return <Talk ctx={ctx} talk={talk} />;
+  return (
+    <>
+      <Title>
+        {t.results.title} “<bdi>{query}</bdi>”
+      </Title>
+      {(found || topic) && ctx.config.topics.length > 1 && (
+        <Choice id="alet-topic" label={t.results.topic} value={topic} onChange={setTopic} options={ctx.config.topics} empty={t.results.allTopics} />
+      )}
+      <ResultList key={topic} ctx={ctx} query={query} topic={topic} onFound={() => setFound(true)} />
+    </>
+  );
+}
+
+function ResultList({ ctx, query, topic, onFound }: { ctx: ViewContext; query: string; topic: string; onFound: () => void }) {
+  type Found = { guides: GuideSummary[]; page: number; hasMore: boolean; corrected: string | null; route: AnswerRoute | null; incident: boolean };
+  const id = `results:${query}:${topic}`;
+  const list = useRef<HTMLDivElement>(null);
   const [more, setMore] = useState<Found | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -282,19 +232,22 @@ function Results({ ctx, query }: { ctx: ViewContext; query: string }) {
     setBusy(true);
     setFailed(false);
     try {
-      const next = await aletApi.search(query, now.page + 1);
+      const next = await aletApi.search(now.corrected ?? query, now.page + 1, topic);
       const seen = new Set(now.guides.map((g) => g.key));
       const found = {
+        ...now,
         guides: [...now.guides, ...next.results.filter((g) => !seen.has(g.key))],
         page: now.page + 1,
         hasMore: next.hasMore,
       };
       ctx.saved.set(id, found);
       setMore(found);
-      ctx.announce(`${found.guides.length} guides shown`);
+      ctx.announce(t.count.shown(found.guides.length));
+      // The button goes with the last page, so the first new guide takes over.
+      if (!found.hasMore) requestAnimationFrame(() => list.current?.querySelectorAll<HTMLElement>("li button")[now.guides.length]?.focus());
     } catch {
       setFailed(true);
-      ctx.announce("More guides could not be loaded");
+      ctx.announce(t.results.moreFailed);
     } finally {
       setBusy(false);
     }
@@ -305,39 +258,43 @@ function Results({ ctx, query }: { ctx: ViewContext; query: string }) {
       ctx={ctx}
       id={id}
       keep
-      waiting="Searching published guides…"
+      recheck={async (kept, signal) => ({ ...kept, guides: await stillCurrent(kept.guides, signal) })}
+      waiting={t.results.loading}
+      otherwise={
+        <button type="button" className={s.button} onClick={() => ctx.go({ name: "topics" })}>
+          {t.browse}
+        </button>
+      }
       load={async (signal) => {
-        const first = await aletApi.search(query, 1, signal);
-        return { guides: first.results, page: 1, hasMore: first.hasMore };
+        const first = await aletApi.search(query, 1, topic, signal);
+        if (first.results.length) onFound();
+        return { guides: first.results, page: 1, hasMore: first.hasMore, corrected: first.corrected ?? null, route: first.route ?? null, incident: first.incident ?? false };
       }}
-      done={({ guides }) =>
-        guides.length ? `${guides.length} matching ${guides.length === 1 ? "guide" : "guides"}` : "No matching published guide"
+      done={({ guides }) => (guides.length ? t.count.matches(guides.length) : t.results.none)
       }
     >
       {(first) => {
         const found = more ?? first;
         return (
           <>
-            <Title>
-              Results for “<bdi>{query}</bdi>”
-            </Title>
+            {found.incident && <IncidentNote ctx={ctx} />}
+            {found.route && <RouteHint ctx={ctx} route={found.route} />}
+            {found.corrected && <p>{t.results.corrected(found.corrected)}</p>}
             {found.guides.length ? (
               <>
-                <p>
-                  {found.guides.length === 1
-                    ? "Here is a published guide that matches your question."
-                    : "Here are published guides that match your question."}
-                </p>
-                <GuideList guides={found.guides} ctx={ctx} />
+                <p>{found.guides.length === 1 ? t.results.one : t.results.many}</p>
+                <div ref={list}>
+                  <GuideList guides={found.guides} ctx={ctx} />
+                </div>
                 {found.hasMore && (
                   <button type="button" className={s.button} onClick={() => void loadMore(found)} aria-disabled={busy}>
-                    {busy ? "Loading…" : "Show more guides"}
+                    {busy ? t.results.loadingMore : t.results.more}
                   </button>
                 )}
-                {failed && <p className={s.problem}>More guides could not be loaded. Please try again.</p>}
+                {failed && <p className={s.problem}>{t.results.moreFailed}</p>}
               </>
             ) : (
-              <NoMatch ctx={ctx} />
+              <NoMatch ctx={ctx} question={query} />
             )}
           </>
         );
@@ -346,49 +303,53 @@ function Results({ ctx, query }: { ctx: ViewContext; query: string }) {
   );
 }
 
-const date = (iso: string) => new Date(iso).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" });
-
 function Source({ article }: { article: Article }) {
   return (
     <p className={s.source}>
-      Source: Zoiko Mail{article.publishedAt ? `, published ${date(article.publishedAt)}` : ""}, version {article.version}.{" "}
-      {article.reviewedAt ? `Reviewed ${date(article.reviewedAt)}.` : <strong>Demo wording, not yet reviewed.</strong>}
+      {t.guide.source(article.publishedAt && date(article.publishedAt), article.version)}{" "}
+      {article.reviewedAt ? t.guide.reviewed(date(article.reviewedAt)) : <strong>{t.guide.unreviewed}</strong>} {t.guide.language}
     </p>
   );
 }
 
-function Body({ article, ctx }: { article: Article; ctx: ViewContext }) {
+function Body({ article, ctx, marks }: { article: Article; ctx: ViewContext; marks?: boolean }) {
+  // No sign-in button where there is no sign-in to offer.
+  const links = article.links.filter((link) => link.key !== "sign_in" || ctx.config.links.signIn);
   return (
     <>
       {article.warning && (
         <p className={s.warning}>
-          <strong>Important: </strong>
+          <strong>{t.important}</strong>
           {article.warning}
         </p>
       )}
       {article.background.length > 0 && (
-        <div className={s.stack}>
-          <h4>In general</h4>
-          {article.background.map((p) => (
-            <p key={p}>{p}</p>
-          ))}
-          <h4>In Zoiko Mail</h4>
-        </div>
+        <>
+          <div className={`${s.tinted} ${s.stack}`}>
+            <h4 className={s.eyebrow}>{t.guide.general}</h4>
+            {article.background.map((p) => (
+              <p key={p}>{p}</p>
+            ))}
+          </div>
+          <h4 className={s.eyebrow}>{t.guide.product}</h4>
+        </>
       )}
       {article.paragraphs.map((p) => (
         <p key={p}>{p}</p>
       ))}
-      {article.steps.length > 0 && (
+      {article.steps.length > 0 && <h4 className={s.eyebrow}>{marks ? t.steps.checks : t.steps.title}</h4>}
+      {article.steps.length > 0 && marks && <StepMarks ctx={ctx} id={`${article.key}@${article.version}`} steps={article.steps} />}
+      {article.steps.length > 0 && !marks && (
         <ol className={s.steps}>
           {article.steps.map((step) => (
             <li key={step}>{step}</li>
           ))}
         </ol>
       )}
-      {article.links.length > 0 && (
+      {links.length > 0 && (
         <div className={s.row}>
-          {article.links.map((link) => (
-            <Out key={link.key} link={link} framed={ctx.framed} primary />
+          {links.map((link) => (
+            <Out key={link.key} link={link} primary />
           ))}
         </div>
       )}
@@ -396,87 +357,246 @@ function Body({ article, ctx }: { article: Article; ctx: ViewContext }) {
   );
 }
 
-function Guide({ ctx, id }: { ctx: ViewContext; id: string }) {
+function Guide({ ctx, id, marks, problem }: { ctx: ViewContext; id: string; marks?: boolean; problem?: string }) {
   return (
     // Not kept: a guide is asked for again each time, so one withdrawn while
     // the chat is open is never shown from memory.
-    <Load ctx={ctx} id={`guide:${id}`} waiting="Opening the guide…" load={(signal) => aletApi.article(id, signal)} done={(a) => `Guide: ${a.title}`}>
+    <Load ctx={ctx} id={`guide:${id}`} onReturn="keep" waiting={t.guide.loading} load={(signal) => aletApi.article(id, signal)} done={(a) => t.guide.opened(a.title)}>
       {(article) => (
         <>
+          <TopicPath ctx={ctx} topic={article.topic} />
           <Title>{article.title}</Title>
-          <Body article={article} ctx={ctx} />
+          {article.incident && <IncidentNote ctx={ctx} />}
+          {problem && problem !== "authentication" && <ProviderCheck ctx={ctx} problem={problem} />}
+          {article.setupOff && <p className={s.warning}>{t.guide.setupOff}</p>}
+          <Body article={article} ctx={ctx} marks={marks} />
+          {marks && <Outcome ctx={ctx} problem={problem} />}
+          <div className={s.row}>
+            {ctx.config.aiAnswers && (
+              <button type="button" className={s.button} onClick={() => ctx.askAbout({ key: article.key, version: article.version, title: article.title })}>
+                {t.guide.ask}
+              </button>
+            )}
+            {!marks && <AskTeam ctx={ctx} message={t.guide.teamMessage(article.title)} label={t.guide.team} />}
+          </div>
           <Source article={article} />
+          <Rating ctx={ctx} subject={{ type: "guide", key: article.key, version: article.version }} />
         </>
       )}
     </Load>
+  );
+}
+
+function TopicPath({ ctx, topic }: { ctx: ViewContext; topic: string }) {
+  const label = ctx.config.topics.find((x) => x.id === topic)?.label;
+  if (!label) return null;
+  return (
+    <button type="button" className={s.path} onClick={() => ctx.go({ name: "topic", id: topic, label })}>
+      {label}
+    </button>
+  );
+}
+
+/** What is published for the visitor's provider. The steps show either way. */
+function ProviderCheck({ ctx, problem }: { ctx: ViewContext; problem: string }) {
+  const [provider, setProvider] = useKept(ctx, "moving:provider", "");
+  const providers = useQuiet((signal) => aletApi.problems(signal))?.providers;
+  if (!providers) return null;
+  const chosen = providers.find((p) => p.provider === provider);
+  return (
+    <div className={`${s.block} ${s.stack}`} data-provider-check>
+      <Choice
+        id="alet-problem-provider"
+        label={problem === "sending" ? t.problems.providerSend : problem === "receiving" ? t.problems.providerReceive : t.problems.provider}
+        value={provider}
+        onChange={(next) => {
+          setProvider(next);
+          const now = providers.find((p) => p.provider === next);
+          if (now) ctx.announce(now.state === "NOT_VERIFIED" ? t.problems.providerNone : t.moving.states[now.state]);
+        }}
+        options={providers.map((p) => ({ id: p.provider, label: p.label ?? p.provider }))}
+        empty={t.moving.chooseProvider}
+      />
+      {chosen && (
+        <>
+          <p>{chosen.state === "NOT_VERIFIED" ? t.problems.providerNone : t.moving.states[chosen.state]}</p>
+          {chosen.caveats.map((c) => (
+            <p key={c}>{c}</p>
+          ))}
+        </>
+      )}
+      {screenOn(ctx, "moving") && (
+        <button type="button" className={s.link} onClick={() => ctx.go({ name: "goal", id: "connect" })}>
+          {t.problems.setup}
+        </button>
+      )}
+    </div>
+  );
+}
+
+const CATEGORY: Record<string, string> = { sending: "sending-receiving", receiving: "sending-receiving", connecting: "connecting", authentication: "connecting" };
+
+/** What the visitor says about the result. It is not recorded as a repair. */
+function Outcome({ ctx, problem }: { ctx: ViewContext; problem?: string }) {
+  const [solved, setSolved] = useState<boolean | null>(null);
+  const said = useRef<HTMLParagraphElement>(null);
+  // The buttons go, so focus moves to what replaces them, which is then read.
+  useEffect(() => {
+    if (solved) said.current?.focus();
+  }, [solved]);
+  return (
+    <div className={`${s.block} ${s.stack}`}>
+      <h4>{t.problems.outcome}</h4>
+      {solved === null ? (
+        <div className={s.row}>
+          <button type="button" className={s.button} onClick={() => setSolved(true)}>
+            {t.problems.yes}
+          </button>
+          <AskTeam ctx={ctx} category={problem && CATEGORY[problem]} label={t.problems.no} />
+        </div>
+      ) : (
+        <p ref={said} tabIndex={-1} className={s.load}>
+          {t.problems.solved}
+        </p>
+      )}
+    </div>
   );
 }
 
 function Start({ ctx }: { ctx: ViewContext }) {
   return (
-    <Load ctx={ctx} id="start" keep waiting="Loading setup routes…" load={(signal) => aletApi.onboarding(signal)} done={() => "Four ways to get started"}>
+    <Load ctx={ctx} id="start" onReturn="keep" waiting={t.start.loading} load={(signal) => aletApi.onboarding(signal)} done={() => t.start.ready}>
       {({ routes }) => (
         <>
-          <Title>How would you like to get started?</Title>
-          {routes.map((r) => (
-            <section key={r.id} className={`${s.block} ${s.stack}`} data-route={r.id}>
-              <h4>{r.title}</h4>
-              <p>{r.description}</p>
-              {!r.action && (
-                <p className={s.muted}>
-                  This can’t be started from here right now.{r.guideKey ? " You can still read what is involved." : ""}
-                </p>
-              )}
-              <div className={s.row}>
-                {r.guideKey && (
-                  <button type="button" className={s.button} onClick={() => ctx.go({ name: "guide", key: r.guideKey! })}>
-                    Read the steps<span className={s.sr}>: {r.title}</span>
-                  </button>
-                )}
-                {r.action && <Out link={r.action} framed={ctx.framed} primary />}
-              </div>
-            </section>
-          ))}
-          <p className={s.muted}>
-            You’ll leave this chat and continue on Zoiko Mail’s secure account pages. Keep passwords and verification codes out
-            of this conversation.
-          </p>
+          <Title>{t.start.title}</Title>
+          <p className={s.muted}>{t.start.text}</p>
+          <ul className={s.cards}>
+            {routes.map((r, i) => (
+              <Card key={r.id} number={i + 1} title={r.title} text={r.description} onClick={() => ctx.go({ name: "route", id: r.id })} />
+            ))}
+          </ul>
+          <p className={s.strip}>{t.start.only}</p>
         </>
       )}
     </Load>
   );
 }
 
-function Trust({ ctx }: { ctx: ViewContext }) {
+/** One way to get started: what it takes, then the secure page for it. */
+function RouteView({ ctx, id }: { ctx: ViewContext; id: string }) {
+  return (
+    <Load ctx={ctx} id={`route:${id}`} onReturn="keep" waiting={t.start.loading} load={(signal) => aletApi.onboarding(signal)} done={({ routes }) => routes.find((r) => r.id === id)?.title ?? t.start.ready}>
+      {({ routes }) => {
+        const r = routes.find((x) => x.id === id);
+        if (!r) return <NoMatch ctx={ctx} />;
+        return (
+          <section className={s.stack} data-route={r.id}>
+            <Title>{r.title}</Title>
+            <div className={s.tinted}>
+              <p>{r.description}</p>
+              {!r.action && (
+                <p className={s.muted}>
+                  {t.start.unavailable}
+                  {r.guideKey ? ` ${t.start.canRead}` : ""}
+                </p>
+              )}
+            </div>
+            {r.guideKey && <Before guide={r.guideKey} />}
+            {r.action && <Out link={r.action} primary />}
+            <div className={s.row}>
+              {r.guideKey && (
+                <button type="button" className={s.button} onClick={() => ctx.go({ name: "guide", key: r.guideKey! })}>
+                  {t.start.read}
+                  <span className={s.sr}>: {r.title}</span>
+                </button>
+              )}
+              {r.id === "connect_email" && screenOn(ctx, "moving") && (
+                <button type="button" className={s.button} onClick={() => ctx.go({ name: "goal", id: "connect" })}>
+                  {t.start.providers}
+                </button>
+              )}
+              {!r.action && <AskTeam ctx={ctx} />}
+            </div>
+            {r.action && <p className={s.muted}>{t.start.leaving}</p>}
+          </section>
+        );
+      }}
+    </Load>
+  );
+}
+
+/** The published steps, if they can be had; the full guide is a press away. */
+function Before({ guide }: { guide: string }) {
+  const steps = useQuiet((signal) => aletApi.article(guide, signal))?.steps ?? [];
+  if (steps.length === 0) return null;
+  return (
+    <>
+      <h4 className={s.eyebrow}>{t.start.before}</h4>
+      <ol className={s.steps}>
+        {steps.map((step) => (
+          <li key={step}>{step}</li>
+        ))}
+      </ol>
+    </>
+  );
+}
+
+/** Takes a visitor who followed a source to that exact statement. */
+function useGoTo(key: string | undefined) {
+  const target = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!key) return;
+    target.current?.scrollIntoView({ block: "start" });
+    target.current?.focus({ preventScroll: true });
+  }, [key]);
+  return target;
+}
+
+function Statement({ ctx, claim: c, target }: { ctx: ViewContext; claim: Article; target: boolean }) {
+  const box = useGoTo(target ? c.key : undefined);
+  const standing = c.standing ?? "CONFIRMED";
+  return (
+    <div ref={box} tabIndex={-1} className={`${s.stack} ${s.load}`} data-claim={c.key}>
+      <p>
+        <strong>{c.title}</strong>
+      </p>
+      <p className={s.muted}>
+        {t.trust.standing[standing]}
+        {c.appliesTo && ` ${t.trust.applies(c.appliesTo)}`}
+      </p>
+      <Body article={c} ctx={ctx} />
+      {standing === "RESTRICTED" && <FormButton ctx={ctx} kind="SECURITY" />}
+      <Source article={c} />
+      <Rating ctx={ctx} subject={{ type: "guide", key: c.key, version: c.version }} />
+    </div>
+  );
+}
+
+function Trust({ ctx, go }: { ctx: ViewContext; go?: string }) {
   const { privacy, support } = ctx.config.links;
   return (
-    <Load ctx={ctx} id="trust" waiting="Checking approved sources…" load={(signal) => aletApi.claims(signal)} done={() => "Security and privacy information"}>
+    <Load ctx={ctx} id="trust" waiting={t.trust.loading} load={(signal) => aletApi.claims(signal)} done={() => t.trust.ready}>
       {({ topics }) => (
         <>
-          <Title>Security and privacy</Title>
-          <p>I only state what has been approved for publication. Where nothing is, I say so.</p>
-          {topics.map((t) => (
-            <section key={t.id} className={`${s.block} ${s.stack}`} data-claim-topic={t.id}>
-              <h4>{t.label}</h4>
-              {t.status === "UNVERIFIED" ? (
-                <p>I can’t confirm this from approved public sources.</p>
+          <Title>{t.trust.title}</Title>
+          <p>{t.trust.text}</p>
+          {topics.map((topic) => (
+            <section key={topic.id} className={`${s.block} ${s.stack}`} data-claim-topic={topic.id}>
+              <h4>{topic.label}</h4>
+              {topic.claims.length === 0 ? (
+                <p>{topic.status === "WITHDRAWN" ? t.trust.withdrawn : t.trust.unverified}</p>
               ) : (
-                t.claims.map((c) => (
-                  <div key={c.key} className={s.stack}>
-                    <p>
-                      <strong>{c.title}</strong>
-                    </p>
-                    <Body article={c} ctx={ctx} />
-                    <Source article={c} />
-                  </div>
+                topic.claims.map((c) => (
+                  <Statement key={c.key} ctx={ctx} claim={c} target={c.key === go} />
                 ))
               )}
             </section>
           ))}
-          <p className={s.muted}>Need formal evidence for a review? Ask the team. Please don’t send passwords, keys or incident details.</p>
+          <p className={s.muted}>{t.trust.evidence}</p>
           <div className={s.row}>
-            {privacy && <Out link={privacy} framed={ctx.framed} />}
-            {support && <Out link={support} framed={ctx.framed} />}
+            <FormButton ctx={ctx} kind="SECURITY" />
+            {privacy && <Out link={privacy} />}
+            {support && <Out link={support} />}
           </div>
         </>
       )}
@@ -484,78 +604,183 @@ function Trust({ ctx }: { ctx: ViewContext }) {
   );
 }
 
-function Plans({ ctx }: { ctx: ViewContext }) {
-  const { pricing, sales, support } = ctx.config.links;
-  const contact = sales ?? support;
+/** Opens a form, where there is a team to answer it. */
+function FormButton({ ctx, kind }: { ctx: ViewContext; kind: string }) {
+  const form = ctx.config.forms.find((f) => f.kind === kind);
+  if (!form) return null;
   return (
-    <>
-      <Title>Compare plans</Title>
-      {pricing ? (
-        <>
-          <p>Current plans and prices are on the official pricing page.</p>
-          <Out link={pricing} framed={ctx.framed} primary />
-        </>
-      ) : (
-        <>
-          <p>I can’t verify any published plans or prices yet, so I won’t quote one. The team can tell you what is available.</p>
-          {contact && <Out link={contact} framed={ctx.framed} primary />}
-        </>
-      )}
-    </>
+    <button type="button" className={`${s.button} ${s.primary}`} onClick={() => ctx.go({ name: "request", kind })} data-form={kind}>
+      {form.title}
+    </button>
   );
 }
 
 function Contact({ ctx }: { ctx: ViewContext }) {
   const { sales, support } = ctx.config.links;
+  const hasForm = (kind: string) => ctx.config.forms.some((f) => f.kind === kind);
+  const emails = [hasForm("SUPPORT") && support, hasForm("SALES") && sales].filter((x) => !!x);
   return (
     <>
-      <Title>Contact the team</Title>
-      <p>Live chat isn’t available here. These open your own email app, so you decide what to send.</p>
-      <section className={`${s.block} ${s.stack}`}>
-        <h4>Support</h4>
-        {support ? (
-          <Out link={support} framed={ctx.framed} primary />
+      <Title>{t.contact.title}</Title>
+      <p>{ctx.config.forms.length ? t.contact.textForms : t.contact.text}</p>
+      <h4 className={s.eyebrow} id="alet-teams">
+        {t.contact.next}
+      </h4>
+      <ul className={s.cards} aria-labelledby="alet-teams">
+        {hasForm("SUPPORT") ? (
+          <Card {...t.contact.support} onClick={() => ctx.go({ name: "request", kind: "SUPPORT" })} />
         ) : (
-          <p>No support contact can be confirmed right now. If you belong to a workspace, ask its administrator.</p>
+          support && (
+            <li>
+              <Out link={support} card={t.contact.support.title} />
+            </li>
+          )
         )}
-      </section>
-      <section className={`${s.block} ${s.stack}`}>
-        <h4>Sales</h4>
-        {sales ? <Out link={sales} framed={ctx.framed} primary /> : <p>There is no separate sales contact published yet.</p>}
-      </section>
-      <p className={s.warning}>Never include a password, verification code or private email content.</p>
+        <Card {...t.contact.sales} onClick={() => ctx.go({ name: "sales" })} />
+        <Card {...t.contact.browse} onClick={() => ctx.go({ name: "topics" })} />
+      </ul>
+      {!support && !hasForm("SUPPORT") && <p>{t.contact.noSupport}</p>}
+      <div className={s.strip}>
+        <p>{t.contact.live}</p>
+        <p className={s.muted}>{t.contact.noTime}</p>
+      </div>
+      {emails.length > 0 && (
+        <>
+          <p className={s.muted}>{t.contact.email}</p>
+          <div className={s.row}>
+            {emails.map((link) => (
+              <Out key={link.key} link={link} />
+            ))}
+          </div>
+        </>
+      )}
+      <p className={s.muted}>{t.contact.warning}</p>
+    </>
+  );
+}
+
+/** Sales choices. Nothing here asks for or saves anything about the visitor. */
+function Sales({ ctx }: { ctx: ViewContext }) {
+  const { sales } = ctx.config.links;
+  const hasForm = ctx.config.forms.some((f) => f.kind === "SALES");
+  const features = ctx.config.topics.find((topic) => topic.id === "features");
+  return (
+    <>
+      <Title>{t.sales.title}</Title>
+      <p>{t.sales.text}</p>
+      <h4 className={s.eyebrow} id="alet-sales">
+        {t.sales.next}
+      </h4>
+      <ul className={s.cards} aria-labelledby="alet-sales">
+        {screenOn(ctx, "plans") && <Card {...t.sales.plans} onClick={() => ctx.go({ name: "plans" })} />}
+        <Card {...t.sales.works} onClick={() => ctx.go(features ? { name: "topic", id: features.id, label: features.label } : { name: "topics" })} />
+        {hasForm ? (
+          <Card {...t.sales.demo} onClick={() => ctx.go({ name: "request", kind: "SALES", category: "demo" })} />
+        ) : (
+          sales && (
+            <li>
+              <Out link={sales} card={t.sales.demo.title} />
+            </li>
+          )
+        )}
+        {screenOn(ctx, "moving") && <Card {...t.sales.moving} onClick={() => ctx.go({ name: "moving" })} />}
+      </ul>
+      {hasForm && <Next onClick={() => ctx.go({ name: "request", kind: "SALES", category: "sales-question" })}>{t.sales.other}</Next>}
+      {!sales && !hasForm && <p className={s.muted}>{t.contact.noSales}</p>}
+      <p className={s.strip}>{t.sales.note}</p>
+    </>
+  );
+}
+
+/** Straight to the way back in, with nothing to load first. */
+function Security({ ctx }: { ctx: ViewContext }) {
+  const { signIn } = ctx.config.links;
+  const guide = useQuiet((signal) => aletApi.problems(signal))?.phishingGuideKey;
+  return (
+    <>
+      <Title>{t.security.title}</Title>
+      <p>{t.security.text}</p>
+      {signIn && <Out link={signIn} primary />}
+      <ol className={s.steps}>
+        {(ctx.inApp ? t.security.stepsApp : t.security.steps).map((step) => (
+          <li key={step}>{step}</li>
+        ))}
+      </ol>
+      <p>{t.security.cannot}</p>
+      <AskTeam ctx={ctx} category="sign-in" />
+      <Fallback ctx={ctx} />
+      <p className={s.warning}>{t.security.warning}</p>
+      {guide && (
+        <button type="button" className={s.button} onClick={() => ctx.go({ name: "guide", key: guide })}>
+          {t.security.guide}
+        </button>
+      )}
     </>
   );
 }
 
 function Privacy({ ctx }: { ctx: ViewContext }) {
-  const { privacy, support } = ctx.config.links;
+  const { privacy, privacyContact } = ctx.config.links;
+  const support = privacyContact ?? ctx.config.links.support;
+  const published = useQuiet((signal) => aletApi.claims(signal))?.topics.find((topic) => topic.id === "privacy")?.claims ?? [];
+  const { config } = ctx;
+  const sends = config.feedback || config.forms.length > 0;
   return (
     <>
-      <Title>Your privacy in this chat</Title>
-      <h4>What it can use</h4>
-      <ul className={s.plain}>
-        <li>Published Zoiko Mail guides and statements</li>
-        <li>The words you search for, only to find a matching guide</li>
+      <Title>{config.aiAnswers ? t.privacy.titleAi : t.privacy.title}</Title>
+      <div className={`${s.block} ${s.stack}`}>
+      <h4 className={s.eyebrow}>{t.privacy.uses}</h4>
+      <ul className={s.can}>
+        {[...t.privacy.usesList, ...(config.aiAnswers ? [ctx.writes ? t.privacy.usesAiApp : t.privacy.usesAi] : []), ...(sends ? [t.privacy.usesForms] : [])].map((item) => (
+          <li key={item}>{item}</li>
+        ))}
       </ul>
-      <h4>What it cannot use</h4>
-      <ul className={s.plain}>
-        <li>Any mailbox, account or workspace, even if you are signed in</li>
-        <li>Passwords or codes. Please never type them here</li>
+      <h4 className={s.eyebrow}>{t.privacy.never}</h4>
+      <ul className={s.cannot}>
+        {t.privacy.neverList.map((item) => (
+          <li key={item}>{item}</li>
+        ))}
       </ul>
+      </div>
+      <div className={`${s.tinted} ${s.stack}`}>
+        <h4 className={s.eyebrow}>{t.privacy.before}</h4>
+        <p>
+          {ctx.writes ? t.privacy.withAiApp : config.aiAnswers ? t.privacy.withAi : t.privacy.noAi} {t.privacy.storage}
+        </p>
+        {ctx.config.sessions && <p>{t.privacy.session}</p>}
+      </div>
+      {published.length > 0 && (
+        <section className={`${s.block} ${s.stack}`} data-published-privacy>
+          <h4>{t.privacy.published}</h4>
+          {published.map((c) => (
+            <div key={c.key} className={s.stack}>
+              <p>
+                <strong>{c.title}</strong>
+              </p>
+              <Body article={{ ...c, links: [] }} ctx={ctx} />
+              <Source article={c} />
+            </div>
+          ))}
+        </section>
+      )}
       <p>
-        These answers are published text, not written by AI. The chat does not save your searches, and what you see here
-        disappears when you leave the page.
+        {t.privacy.policy} {config.noticeVersion && t.privacy.notice(config.noticeVersion)}
       </p>
       <div className={s.row}>
         <button type="button" className={s.button} onClick={() => ctx.go({ name: "clear" })}>
-          End and clear this chat
+          {t.privacy.clear}
         </button>
-        {privacy && <Out link={privacy} framed={ctx.framed} />}
+        <button type="button" className={s.button} onClick={ctx.back}>
+          {t.privacy.back}
+        </button>
+        {privacy && <Out link={privacy} />}
       </div>
-      <h4>Requests about your data</h4>
-      <p>To ask about data Zoiko Mail holds, or have it deleted, contact the team. Clearing this chat does not send a request.</p>
-      {support && <Out link={support} framed={ctx.framed} />}
+      <h4>{t.privacy.requests}</h4>
+      <p>{t.privacy.requestsText}</p>
+      <div className={s.row}>
+        <FormButton ctx={ctx} kind="PRIVACY" />
+        {support && <Out link={support} />}
+      </div>
     </>
   );
 }
@@ -563,14 +788,14 @@ function Privacy({ ctx }: { ctx: ViewContext }) {
 function Clear({ ctx }: { ctx: ViewContext }) {
   return (
     <>
-      <Title>End and clear this chat?</Title>
-      <p>This removes your searches, results and display choices from this page. It is not a request to delete data held elsewhere.</p>
+      <Title>{t.clear.title}</Title>
+      <p>{t.clear.text}</p>
       <div className={s.row}>
         <button type="button" className={`${s.button} ${s.primary}`} onClick={ctx.clear}>
-          End and clear
+          {t.clear.confirm}
         </button>
         <button type="button" className={s.button} onClick={ctx.back}>
-          Keep this chat
+          {t.clear.keep}
         </button>
       </div>
     </>
@@ -579,11 +804,11 @@ function Clear({ ctx }: { ctx: ViewContext }) {
 
 function Settings({ ctx }: { ctx: ViewContext }) {
   const { prefs, setPrefs, config } = ctx;
-  const option = (key: keyof Preferences, title: string, text: string) => (
-    <label className={s.check}>
+  const option = (key: keyof Preferences, { title, text }: { title: string; text: string }) => (
+    <label className={s.switch}>
       <input type="checkbox" checked={prefs[key]} onChange={(e) => setPrefs({ ...prefs, [key]: e.target.checked })} />
       <span>
-        {title}
+        <strong>{title}</strong>{" "}
         <span className={s.muted} style={{ display: "block" }}>
           {text}
         </span>
@@ -592,14 +817,15 @@ function Settings({ ctx }: { ctx: ViewContext }) {
   );
   return (
     <>
-      <Title>Display and language</Title>
-      <div>
-        {option("reduceMotion", "Reduce motion", "Your device’s own setting is always respected.")}
-        {option("roomy", "More space between lines", "Easier to follow for some readers.")}
-        {option("quiet", "Pause announcements", "Stops screen reader updates. The text stays on screen.")}
+      <Title>{t.display.title}</Title>
+      <div className={s.cards}>
+        {option("large", t.display.large)}
+        {option("reduceMotion", t.display.motion)}
+        {option("roomy", t.display.roomy)}
+        {option("quiet", t.display.quiet)}
       </div>
       <div className={s.field}>
-        <label htmlFor="alet-language">Language</label>
+        <label htmlFor="alet-language">{t.display.language}</label>
         <select id="alet-language" defaultValue={config.defaultLocale}>
           {config.locales.map((l) => (
             <option key={l.tag} value={l.tag}>
@@ -608,12 +834,16 @@ function Settings({ ctx }: { ctx: ViewContext }) {
           ))}
         </select>
       </div>
-      <p className={s.muted}>Only reviewed languages are listed. These choices last until you leave the page.</p>
+      {!readsEnglish() && <p>{t.display.noLanguage}</p>}
+      <p className={s.strip}>{t.display.note}</p>
     </>
   );
 }
 
 export function CurrentView({ view, ctx }: { view: View; ctx: ViewContext }) {
+  // The first time, this file arrives after the panel has opened.
+  const { restore } = ctx;
+  useEffect(() => restore(), [restore]);
   switch (view.name) {
     case "welcome":
       return <Welcome ctx={ctx} />;
@@ -624,15 +854,35 @@ export function CurrentView({ view, ctx }: { view: View; ctx: ViewContext }) {
     case "results":
       return <Results ctx={ctx} query={view.query} />;
     case "guide":
-      return <Guide ctx={ctx} id={view.key} />;
+      return <Guide ctx={ctx} id={view.key} marks={view.marks} problem={view.problem} />;
+    case "answer":
+      return <Conversation ctx={ctx} />;
+    case "security":
+      return <Security ctx={ctx} />;
+    case "problems":
+      return <Problems ctx={ctx} />;
+    case "status":
+      return <Status ctx={ctx} />;
+    case "moving":
+      return <MovingView ctx={ctx} />;
+    case "goal":
+      return <MovingGoal ctx={ctx} id={view.id} />;
+    case "request":
+      return <RequestForm ctx={ctx} view={view} />;
+    case "report":
+      return <ReportForm ctx={ctx} subject={view.subject} excerpt={view.excerpt} />;
     case "start":
       return <Start ctx={ctx} />;
+    case "route":
+      return <RouteView ctx={ctx} id={view.id} />;
     case "plans":
       return <Plans ctx={ctx} />;
     case "trust":
-      return <Trust ctx={ctx} />;
+      return <Trust ctx={ctx} go={view.key} />;
     case "contact":
       return <Contact ctx={ctx} />;
+    case "sales":
+      return <Sales ctx={ctx} />;
     case "privacy":
       return <Privacy ctx={ctx} />;
     case "clear":

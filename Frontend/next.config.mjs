@@ -20,7 +20,7 @@ const nextConfig = {
       {
         source: "/alet/embed",
         headers: [
-          { key: "Content-Security-Policy", value: `frame-ancestors ${["'self'", ...embedOrigins()].join(" ")}` },
+          { key: "Content-Security-Policy", value: framePolicy() },
           { key: "Referrer-Policy", value: "no-referrer" },
           { key: "X-Content-Type-Options", value: "nosniff" },
         ],
@@ -28,6 +28,25 @@ const nextConfig = {
     ];
   },
 };
+
+/** What the chat's own page may load and talk to: itself and its API. */
+function framePolicy() {
+  const dev = process.env.NODE_ENV !== "production";
+  const api = new URL(process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:5000/api/v1").origin;
+  return [
+    `frame-ancestors ${["'self'", ...embedOrigins()].join(" ")}`,
+    "default-src 'self'",
+    // Next.js starts the page with inline scripts.
+    `script-src 'self' 'unsafe-inline'${dev ? " 'unsafe-eval'" : ""}`,
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data:",
+    "font-src 'self' data:",
+    `connect-src 'self' ${api}${dev ? " ws:" : ""}`,
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'none'",
+  ].join("; ");
+}
 
 /** ALET_EMBED_ORIGINS=https://www.example.com,https://example.com */
 function embedOrigins() {

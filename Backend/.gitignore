@@ -27,3 +27,6 @@ venv/
 
 # Local API log written by scripts/dev-api.mjs (and its rotated copy)
 .dev-api.log*
+
+# The public chatbot's search model (npm run alet:model).
+models/

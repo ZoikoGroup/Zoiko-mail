@@ -14,8 +14,14 @@ export const GUIDE_TOPICS = [
   { id: "getting-started", label: "Getting started", description: "Workspaces and invitations" },
   { id: "connections", label: "Connecting email", description: "How existing mailboxes connect" },
   { id: "domains", label: "Domains and DNS", description: "Using your own domain" },
-  { id: "account", label: "Signing in", description: "Passwords, verification and access" },
+  { id: "mail", label: "Using Mail", description: "Write, find and organize email" },
+  { id: "calendar", label: "Calendar", description: "Events, invitations and booking" },
+  { id: "work", label: "Tasks, contacts and Alet", description: "Tasks, people and the Work Graph" },
+  { id: "workspace", label: "Your workspace", description: "Roles and inviting people" },
+  { id: "account", label: "Account and sign-in", description: "Passwords, verification and storage" },
   { id: "security", label: "Security", description: "Staying safe" },
+  { id: "troubleshooting", label: "Fixing a problem", description: "Safe steps for common email problems" },
+  { id: "moving", label: "Bringing your email", description: "Preparing to connect, move or host" },
 ] as const;
 
 export const CLAIM_TOPICS = [
@@ -24,6 +30,8 @@ export const CLAIM_TOPICS = [
   { id: "privacy", label: "Privacy" },
   { id: "ai-controls", label: "AI controls" },
   { id: "assurance", label: "Certifications and reports" },
+  { id: "resilience", label: "Resilience and continuity" },
+  { id: "architecture", label: "How the service is built" },
 ] as const;
 
 export const GUIDE_TOPIC_IDS: string[] = GUIDE_TOPICS.map((t) => t.id);
@@ -39,7 +47,12 @@ export const LINK_KEYS = [
   "accessibility",
   "contact_support",
   "contact_sales",
+  "contact_privacy",
+  "status_page",
   "pricing",
+  "spf_standard",
+  "dkim_standard",
+  "dmarc_standard",
 ] as const;
 export type LinkKey = (typeof LINK_KEYS)[number];
 
@@ -70,8 +83,20 @@ export function linkDestination(key: LinkKey): { label: string; url: string } | 
       return env.PUBLIC_ALET_SALES_EMAIL
         ? { label: `Email ${env.PUBLIC_ALET_SALES_EMAIL}`, url: `mailto:${env.PUBLIC_ALET_SALES_EMAIL}` }
         : null;
+    case "contact_privacy":
+      return env.PUBLIC_ALET_PRIVACY_EMAIL
+        ? { label: `Email ${env.PUBLIC_ALET_PRIVACY_EMAIL}`, url: `mailto:${env.PUBLIC_ALET_PRIVACY_EMAIL}` }
+        : null;
+    case "status_page":
+      return env.PUBLIC_ALET_STATUS_URL ? { label: "Official status page", url: env.PUBLIC_ALET_STATUS_URL } : null;
     case "pricing":
       return env.PUBLIC_ALET_PRICING_URL ? { label: "Plans and pricing", url: env.PUBLIC_ALET_PRICING_URL } : null;
+    case "spf_standard":
+      return { label: "SPF standard, RFC 7208 (rfc-editor.org)", url: "https://www.rfc-editor.org/rfc/rfc7208" };
+    case "dkim_standard":
+      return { label: "DKIM standard, RFC 6376 (rfc-editor.org)", url: "https://www.rfc-editor.org/rfc/rfc6376" };
+    case "dmarc_standard":
+      return { label: "DMARC standard, RFC 9989 (rfc-editor.org)", url: "https://www.rfc-editor.org/rfc/rfc9989" };
   }
 }
 
@@ -85,7 +110,10 @@ export const CAPABILITIES: Record<string, () => boolean> = {
     (env.FLAG_CONNECTOR_M365_ENABLED &&
       Boolean(env.MICROSOFT_CLIENT_ID && env.MICROSOFT_CLIENT_SECRET && env.MICROSOFT_REDIRECT_URI)),
   custom_domain: () => env.FLAG_CUSTOM_DOMAIN_ENABLED,
+  outside_sending: () => env.FLAG_OUTBOUND_SENDING_ENABLED,
 };
+export const CAPABILITY_IDS = Object.keys(CAPABILITIES);
+export const capabilitiesOn = () => CAPABILITY_IDS.filter((id) => CAPABILITIES[id]!());
 
 /** The four getting-started routes, in the order the design fixes. */
 export const ONBOARDING_ROUTES: Array<{
@@ -129,3 +157,186 @@ export const ONBOARDING_ROUTES: Array<{
     linkKey: "sign_in",
   },
 ];
+
+/** Who writes the answers: Groq only. Its free models are asked in this order. */
+export const aiProvider = () => ({
+  apiKey: env.GROQ_API_KEY,
+  models: [...new Set([env.GROQ_MODEL, ...env.GROQ_SPARE_MODEL.split(",")].map((m) => m.trim()).filter(Boolean))],
+  baseURL: "https://api.groq.com/openai/v1",
+});
+
+/** Whether AI answers are set up here. Staff can still stop them. */
+export const aiConfigured = () =>
+  env.PUBLIC_ALET_AI_ENABLED && Boolean(aiProvider().apiKey) && env.PUBLIC_ALET_SESSION_MINUTES !== undefined;
+
+/** Guided help for a problem, in the order the design fixes. */
+export const PROBLEM_ROUTES = [
+  { id: "sending", title: "I can’t send email", description: "Messages stay unsent or come back", guideKey: "cannot-send", component: "sending" },
+  { id: "receiving", title: "I’m not receiving email", description: "Expected messages have not arrived", guideKey: "cannot-receive", component: "receiving" },
+  { id: "connecting", title: "I can’t connect a mailbox", description: "Linking an existing account fails", guideKey: "cannot-connect", component: null },
+  { id: "authentication", title: "Domain authentication", description: "SPF, DKIM and DMARC explained", guideKey: "domain-authentication", component: null },
+] as const;
+
+/** Three different things, never called "integration" together. */
+export const MOVE_GOALS = [
+  { id: "connect", title: "Connect an existing mailbox", description: "Your mail stays with your current provider", guideKey: "prepare-to-connect" },
+  { id: "migrate", title: "Move email history", description: "Copy existing messages from another provider", guideKey: "prepare-to-migrate" },
+  { id: "host", title: "Host your domain’s email", description: "Have your domain’s mail delivered to Zoiko Mail", guideKey: "prepare-to-host" },
+] as const;
+
+export const PROVIDERS = [
+  { id: "gmail", label: "Gmail (personal)" },
+  { id: "google-workspace", label: "Google Workspace" },
+  { id: "microsoft-365", label: "Microsoft 365" },
+  { id: "outlook-com", label: "Outlook.com (personal)" },
+  { id: "zoho-mail", label: "Zoho Mail" },
+  { id: "other", label: "Another provider" },
+] as const;
+
+/**
+ * Whether this deployment can do what a published record says. Moving old mail
+ * is not something the app does by itself, so only the record speaks for it.
+ */
+export function goalReady(goal: string, provider: string): boolean {
+  if (goal === "migrate") return true;
+  if (goal === "host") return env.FLAG_CUSTOM_DOMAIN_ENABLED;
+  if (provider === "gmail" || provider === "google-workspace") {
+    return env.FLAG_CONNECTOR_GMAIL_ENABLED && Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET && env.GOOGLE_REDIRECT_URI);
+  }
+  if (provider === "microsoft-365" || provider === "outlook-com") {
+    return env.FLAG_CONNECTOR_M365_ENABLED && Boolean(env.MICROSOFT_CLIENT_ID && env.MICROSOFT_CLIENT_SECRET && env.MICROSOFT_REDIRECT_URI);
+  }
+  return false; // No connector exists for anybody else.
+}
+
+export const COMPONENTS = [
+  { id: "sending", label: "Sending email" },
+  { id: "receiving", label: "Receiving email" },
+  { id: "web-app", label: "Web app" },
+  { id: "sign-in", label: "Signing in" },
+  { id: "calendar-contacts", label: "Calendar and contacts" },
+] as const;
+
+export const FORM_KINDS = ["SUPPORT", "SECURITY", "SALES", "PRIVACY"] as const;
+export type FormKind = (typeof FORM_KINDS)[number];
+export type FormField = "email" | "name" | "organization" | "teamSize" | "message";
+export const TEAM_SIZES = ["1–10", "11–50", "51–200", "201–1000", "More than 1000"] as const;
+
+/**
+ * What each form asks and what sending it means. Changing anything here
+ * changes the form's version, so a review made before the change is refused.
+ */
+export const FORMS: Record<
+  FormKind,
+  {
+    title: string;
+    intro: string;
+    categories: Array<{ id: string; label: string }>;
+    fields: Array<{ id: FormField; required: boolean }>;
+    consent: string;
+    /** Wording of the separate product-updates choice, where one may be offered. */
+    marketing: string | null;
+  }
+> = {
+  SUPPORT: {
+    title: "Ask the support team",
+    intro: "This sends a request. It does not open a live chat, and no one can see your inbox from here.",
+    categories: [
+      { id: "using", label: "Using Zoiko Mail" },
+      { id: "sending-receiving", label: "Sending or receiving email" },
+      { id: "connecting", label: "Connecting a mailbox or domain" },
+      { id: "sign-in", label: "Signing in" },
+      { id: "other", label: "Something else" },
+    ],
+    fields: [
+      { id: "email", required: true },
+      { id: "name", required: false },
+      { id: "message", required: true },
+    ],
+    consent: "I agree to share the information shown above with the Zoiko Mail support team to respond to this request.",
+    marketing: null,
+  },
+  SECURITY: {
+    title: "Ask for security information",
+    intro: "Use this for a security or compliance review. Please leave out incident details, passwords and keys.",
+    categories: [
+      { id: "security-review", label: "Security questionnaire or review" },
+      { id: "certifications", label: "Certifications and reports" },
+      { id: "data-protection", label: "Data protection" },
+      { id: "resilience", label: "Resilience and continuity" },
+      { id: "architecture", label: "Architecture" },
+      { id: "other", label: "Something else" },
+    ],
+    fields: [
+      { id: "email", required: true },
+      { id: "name", required: false },
+      { id: "organization", required: false },
+      { id: "message", required: true },
+    ],
+    consent: "I agree to share the information shown above with the Zoiko Mail team to respond to this request.",
+    marketing: null,
+  },
+  SALES: {
+    title: "Ask the sales team",
+    intro: "This sends a demo or sales request; it does not book a meeting time.",
+    categories: [
+      { id: "demo", label: "Request a product demo" },
+      { id: "sales-question", label: "Ask a sales question" },
+      { id: "enterprise", label: "Larger organizations" },
+      { id: "migration", label: "Help with moving email" },
+    ],
+    fields: [
+      { id: "email", required: true },
+      { id: "name", required: false },
+      { id: "organization", required: false },
+      { id: "teamSize", required: false },
+      { id: "message", required: false },
+    ],
+    consent: "I agree to share these details with the Zoiko Mail sales team to respond to this request.",
+    marketing:
+      "I’d also like to receive product updates by email. This is separate, and not needed for a reply. I can stop them with a privacy request.",
+  },
+  PRIVACY: {
+    title: "Send a privacy request",
+    intro: "This asks the team to act on data Zoiko Mail holds. It is not carried out straight away, and they may need to confirm who you are.",
+    categories: [
+      { id: "access", label: "Get a copy of my data" },
+      { id: "erasure", label: "Delete my data" },
+      { id: "restriction", label: "Limit how my data is used" },
+      { id: "stop-updates", label: "Stop product updates" },
+      { id: "other", label: "Another privacy question" },
+    ],
+    fields: [
+      { id: "email", required: true },
+      { id: "message", required: false },
+    ],
+    consent: "I agree to share the information shown above with the Zoiko Mail team to handle this privacy request.",
+    marketing: null,
+  },
+};
+
+/** Priority 0 is looked at first. Restricted reports are for super admins. */
+export const REPORT_REASONS = [
+  { id: "INCORRECT", label: "Incorrect information", priority: 1, restricted: false },
+  { id: "OUTDATED", label: "Outdated information", priority: 1, restricted: false },
+  { id: "IRRELEVANT", label: "Not relevant to my question", priority: 2, restricted: false },
+  { id: "UNCLEAR", label: "Confusing or hard to follow", priority: 2, restricted: false },
+  { id: "BROKEN_LINK", label: "Link or citation does not work", priority: 2, restricted: false },
+  { id: "PRIVACY", label: "Privacy or personal-information concern", priority: 0, restricted: true },
+  { id: "UNSAFE", label: "Unsafe or misleading guidance", priority: 0, restricted: true },
+  { id: "OTHER", label: "Something else", priority: 2, restricted: false },
+] as const;
+
+/** What staff can stop at once. Links are separate: `link:<key>`. */
+export const SCREENS = ["plans", "status", "moving", "problems", "start"] as const;
+export const FEATURE_SWITCHES = ["chat", "ai", "feedback", ...SCREENS, ...FORM_KINDS.map((k) => `form:${k.toLowerCase()}`)];
+
+export type ContentKind = "GUIDE" | "CLAIM" | "PLAN" | "CAPABILITY" | "NOTICE" | "HEALTH";
+export const TOPICS: Record<ContentKind, Array<{ id: string; label: string }>> = {
+  GUIDE: GUIDE_TOPICS.map(({ id, label }) => ({ id, label })),
+  CLAIM: CLAIM_TOPICS.map(({ id, label }) => ({ id, label })),
+  PLAN: [{ id: "plans", label: "Plans" }],
+  CAPABILITY: MOVE_GOALS.map(({ id, title }) => ({ id, label: title })),
+  NOTICE: [{ id: "incident", label: "Incident" }, { id: "maintenance", label: "Maintenance" }],
+  HEALTH: [{ id: "health", label: "Service status" }],
+};

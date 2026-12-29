@@ -5,8 +5,12 @@ import { sendSuccess } from "../../common/utils/response.js";
 import {
   createContentSchema,
   reasonSchema,
+  submissionParamsSchema,
+  submissionQuerySchema,
+  submissionUpdateSchema,
   switchSchema,
   versionParamsSchema,
+  withdrawSchema,
   wordingSchema,
 } from "./public-alet.schema.js";
 import { publicAletStaffService as service, type StaffActor } from "./public-alet.staff.service.js";
@@ -47,8 +51,22 @@ publicAletStaffRouter.post("/versions/:versionId/approve", version, asyncHandler
 publicAletStaffRouter.post("/versions/:versionId/publish", version, asyncHandler(async (req, res) => {
   sendSuccess(res, 200, await service.publish(id(req), actor(req)), req.requestId);
 }));
-publicAletStaffRouter.post("/versions/:versionId/withdraw", version, validate(reasonSchema), asyncHandler(async (req, res) => {
-  sendSuccess(res, 200, await service.withdraw(id(req), req.body.reason, actor(req)), req.requestId);
+publicAletStaffRouter.post("/versions/:versionId/withdraw", version, validate(withdrawSchema), asyncHandler(async (req, res) => {
+  sendSuccess(res, 200, await service.withdraw(id(req), req.body, actor(req)), req.requestId);
+}));
+const submission = validate(submissionParamsSchema, "params");
+publicAletStaffRouter.get("/submissions", validate(submissionQuerySchema, "query"), asyncHandler(async (req, res) => {
+  const { status, page } = submissionQuerySchema.parse(req.query);
+  sendSuccess(res, 200, await service.submissions(status, page, actor(req)), req.requestId);
+}));
+publicAletStaffRouter.get("/submissions/:submissionId", submission, asyncHandler(async (req, res) => {
+  sendSuccess(res, 200, await service.openSubmission(String(req.params.submissionId), actor(req)), req.requestId);
+}));
+publicAletStaffRouter.put("/submissions/:submissionId", submission, validate(submissionUpdateSchema), asyncHandler(async (req, res) => {
+  sendSuccess(res, 200, await service.updateSubmission(String(req.params.submissionId), req.body, actor(req)), req.requestId);
+}));
+publicAletStaffRouter.post("/submissions/:submissionId/delete", submission, validate(reasonSchema), asyncHandler(async (req, res) => {
+  sendSuccess(res, 200, await service.deleteSubmission(String(req.params.submissionId), req.body.reason, actor(req)), req.requestId);
 }));
 publicAletStaffRouter.put("/switches", validate(switchSchema), asyncHandler(async (req, res) => {
   sendSuccess(res, 200, await service.setSwitch(req.body, actor(req)), req.requestId);
