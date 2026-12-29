@@ -4,6 +4,7 @@ import * as controller from "./mail.controller.js";
 import { attachmentUpload } from "./attachment.middleware.js";
 import { provisionMailboxSchema, resetMailboxCredentialsSchema, updateMailboxWorkspacesSchema } from "./mail.schema.js";
 import { requireMailboxInWorkspace } from "./mailbox-workspace.guard.js";
+import { recipientSuggestionsQuerySchema } from "./mail.schema.js";
 import { adminDeliveryEventsQuerySchema, adminDeliverySummaryQuerySchema,updateSignatureSchema, adminUpdateMailboxSchema, adminCreateMailboxSchema, assignMailboxSchema, delegateMailboxSchema, createSharedMailboxSchema, mailboxAssigneeParamsSchema, createAliasSchema, createForwardingSchema, aliasParamsSchema, forwardingParamsSchema, attachmentParamsSchema, bulkMailboxActionSchema, createDraftSchema, createLabelSchema, forwardSchema, labelIdParamsSchema, listMailSchema, mailboxIdParamsSchema, mailboxScopeSchema, messageIdParamsSchema, messageLabelParamsSchema, replySchema, scheduleDraftSchema, snoozeMailboxItemSchema, updateDraftSchema, updateLabelSchema, updateMailboxItemSchema, updateSendingStatusSchema } from "./mail.schema.js";
 
 const mailRouter = Router();
@@ -48,6 +49,9 @@ mailRouter.get("/mailbox", controller.getMyMailbox);
 // Where the storage went, and an exact recount. Literal paths, above "/:messageId".
 mailRouter.get("/storage", controller.storageOverview);
 mailRouter.post("/storage/recalculate", controller.storageRecalculate);
+// To/Cc/Bcc autocomplete from the caller's own sent and received mail.
+// Literal path, above "/:messageId".
+mailRouter.get("/recipient-suggestions", validate(recipientSuggestionsQuerySchema, "query"), controller.recipientSuggestions);
 mailRouter.get("/", validate(listMailSchema, "query"), controller.list);
 mailRouter.post("/drafts", validate(createDraftSchema), controller.createDraft);
 mailRouter.patch("/bulk", validate(bulkMailboxActionSchema), controller.bulkAction);

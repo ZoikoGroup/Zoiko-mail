@@ -156,18 +156,34 @@ function useThemeRevision(): number {
   return rev;
 }
 
+/** A text or background colour of the email's own, in a style attribute or sheet. */
+const OWN_COLOUR = /(?:^|[;{\s])(?:color|background(?:-color|-image)?)\s*:\s*(?!inherit|initial|unset|transparent|currentcolor|none)[^\s;}]/i;
+
+/**
+ * Whether an email picks colours itself. Those are chosen for a white page:
+ * black or navy text cannot be read on the dark theme's surface.
+ */
+function setsOwnColours(html: string): boolean {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  if (doc.querySelector("font[color], [bgcolor], [background], body[text]")) return true;
+  if (Array.from(doc.querySelectorAll("style")).some((sheet) => OWN_COLOUR.test(sheet.textContent ?? ""))) return true;
+  return Array.from(doc.querySelectorAll("[style]")).some((el) => OWN_COLOUR.test(el.getAttribute("style") ?? ""));
+}
+
 /**
  * Message HTML is written by whoever sent it and usually assumes a plain
  * white page. Wrapping it with our own stylesheet gives it readable defaults
  * in either theme (the colours are read from the live tokens) while still
- * letting any colours the email sets come through.
+ * letting any colours the email sets come through. With `onWhite` the email
+ * sits on a white card, so the defaults stay the light ones.
  */
-function readableEmailHtml(html: string, element: HTMLElement | null): string {
+function readableEmailHtml(html: string, element: HTMLElement | null, onWhite: boolean): string {
   let textColor = "#1f2937";
   let linkColor = "#2563eb";
   let quoteColor = "#6b7280";
   let quoteBorder = "#d1d5db";
-  if (typeof window !== "undefined") {
+  let thumbColor = "#c2ced8";
+  if (typeof window !== "undefined" && !onWhite) {
     // Read from the element the email sits in, so the mail palette's tokens
     // (scoped to .zm-webmail) apply, not only the root ones.
     const styles = getComputedStyle(element ?? document.documentElement);
@@ -175,6 +191,7 @@ function readableEmailHtml(html: string, element: HTMLElement | null): string {
     linkColor = styles.getPropertyValue("--accent").trim() || linkColor;
     quoteColor = styles.getPropertyValue("--ink3").trim() || quoteColor;
     quoteBorder = styles.getPropertyValue("--border").trim() || quoteBorder;
+    thumbColor = styles.getPropertyValue("--bstrong").trim() || thumbColor;
   }
   return `<!doctype html><html><head><meta charset="utf-8" /><base target="_blank" /><style>
     html, body {
@@ -195,7 +212,45 @@ function readableEmailHtml(html: string, element: HTMLElement | null): string {
     img { max-width: 100%; height: auto; }
     blockquote { border-left: 2px solid ${quoteBorder}; margin: 0 0 0 8px; padding-left: 10px; color: ${quoteColor}; }
     table { max-width: 100%; }
+    /* The app's scrollbar styles do not reach into this document. */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: ${thumbColor}; border-radius: 3px; }
+    @supports not selector(::-webkit-scrollbar) {
+      html { scrollbar-width: thin; scrollbar-color: ${thumbColor} transparent; }
+    }
   </style></head><body>${html}</body></html>`;
+}
+
+/** The tallest an email's frame gets; anything longer scrolls inside it. */
+const MAX_EMAIL_HEIGHT = 20_000;
+const MIN_EMAIL_HEIGHT = 20;
+
+/**
+ * The height an email needs at its frame's current width.
+ *
+ * Measured from a minimal frame each time, so it can shrink as well as grow,
+ * and an email sized in vh cannot get taller on every measurement. The holder
+ * keeps its height meanwhile, so the reading pane does not lose its place.
+ */
+function fitEmailFrame(frame: HTMLIFrameElement, holder: HTMLElement): number | null {
+  const root = frame.contentDocument?.documentElement;
+  if (!root || !frame.contentWindow || frame.clientWidth === 0) return null;
+  const holderMinHeight = holder.style.minHeight;
+  const rootOverflow = root.style.overflow;
+  holder.style.minHeight = `${holder.offsetHeight}px`;
+  frame.style.height = `${MIN_EMAIL_HEIGHT}px`;
+  root.style.overflow = "hidden";
+  let height = Math.max(root.scrollHeight, MIN_EMAIL_HEIGHT);
+  const wide = root.scrollWidth > root.clientWidth;
+  root.style.overflow = rootOverflow;
+  frame.style.height = `${height}px`;
+  // A sideways scrollbar takes its room from the content's height.
+  if (wide) height += Math.max(frame.contentWindow.innerHeight - root.clientHeight, 0);
+  height = Math.min(height, MAX_EMAIL_HEIGHT);
+  frame.style.height = `${height}px`;
+  holder.style.minHeight = holderMinHeight;
+  return height;
 }
 
 /**
@@ -208,24 +263,51 @@ function readableEmailHtml(html: string, element: HTMLElement | null): string {
  */
 function EmailBody({ html, revision, fallbackHeight = 320 }: { html: string; revision: number; fallbackHeight?: number }) {
   const holder = useRef<HTMLDivElement>(null);
+  const frame = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState(fallbackHeight);
-  const [srcDoc, setSrcDoc] = useState("");
+  const [view, setView] = useState({ srcDoc: "", onWhite: false });
   useEffect(() => {
-    setSrcDoc(readableEmailHtml(html, holder.current));
+    const onWhite = document.documentElement.classList.contains("dark") && setsOwnColours(html);
+    setView({ srcDoc: readableEmailHtml(html, holder.current, onWhite), onWhite });
   }, [html, revision]);
+
+  const fit = () => {
+    if (!frame.current || !holder.current) return;
+    const next = fitEmailFrame(frame.current, holder.current);
+    if (next !== null) setHeight(next);
+  };
+
+  // Text re-wraps when the pane is resized. Only a change of width counts:
+  // reacting to height would answer this component's own resizing.
+  useEffect(() => {
+    const el = frame.current;
+    if (!el) return;
+    let width = el.clientWidth;
+    let queued = 0;
+    const observer = new ResizeObserver(() => {
+      if (el.clientWidth === width) return;
+      width = el.clientWidth;
+      cancelAnimationFrame(queued);
+      queued = requestAnimationFrame(fit);
+    });
+    observer.observe(el);
+    return () => {
+      cancelAnimationFrame(queued);
+      observer.disconnect();
+    };
+  }, [revision]);
+
   return (
-    <div ref={holder}>
+    <div ref={holder} className={view.onWhite ? "rounded-lg bg-white p-4" : undefined} data-email-surface={view.onWhite ? "white" : "theme"}>
       <iframe
+        ref={frame}
         key={revision}
         title="Message body"
         sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
-        srcDoc={srcDoc}
-        onLoad={(event) => {
-          const doc = event.currentTarget.contentDocument;
-          if (doc?.body) setHeight(Math.min(Math.max(doc.documentElement.scrollHeight, 20), 4000));
-        }}
+        srcDoc={view.srcDoc}
+        onLoad={fit}
         style={{ height }}
-        className="w-full border-0 bg-transparent"
+        className="block w-full border-0 bg-transparent"
       />
     </div>
   );
@@ -1235,7 +1317,7 @@ function MessageBody({ message, revision }: { message: EmailMessage; revision: n
             onClick={() => setShowQuoted((v) => !v)}
             aria-expanded={showQuoted}
             title={showQuoted ? "Hide quoted text" : "Show quoted text"}
-            className="inline-flex h-6 items-center rounded-md border border-[var(--border)] bg-[var(--s2)] px-2 text-[13px] leading-none tracking-widest text-[var(--ink2)] transition hover:bg-[var(--s3)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+            className="relative inline-flex h-6 items-center rounded-md border border-[var(--border)] bg-[var(--s2)] px-2 text-[13px] leading-none tracking-widest text-[var(--ink2)] transition hover:bg-[var(--s3)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
           >
             •••
             <span className="sr-only">{showQuoted ? "Hide quoted text" : "Show quoted text"}</span>
@@ -1752,7 +1834,9 @@ function ReadingPane({
         </div>
       )}
 
-      <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
+      {/* relative: without it, sr-only text (absolutely positioned) in a long
+          message is placed on the page itself and makes the whole app scroll. */}
+      <div className="relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden" data-testid="reading-scroll">
         <div className="mx-auto w-full max-w-[920px] px-5 pb-10 pt-5 lg:px-8">
           {/* Subject, where it sits, how long the conversation is */}
           <div className="mb-5">

@@ -6,7 +6,15 @@ import { X, Save, AlertCircle, CheckCircle2, Paperclip, ChevronDown, ChevronRigh
 import { useComposerSubmit, type ComposerMode, useSignature, useSendableMailboxes } from "@/lib/mail-hooks";
 import { useMe } from "@/lib/auth-hooks";
 import { ApiError, newIdempotencyKey } from "@/lib/api-client";
-import { ATTACHMENT_ACCEPT, attachmentProblem, isRetryable, withRetry } from "@/lib/attachment-rules";
+import {
+  ATTACHMENT_ACCEPT,
+  attachmentProblem,
+  isFileRefusal,
+  isRetryable,
+  isStorageFull,
+  withRetry,
+  zipSignatureProblem,
+} from "@/lib/attachment-rules";
 import {
   deleteAttachment,
   getMessage,
@@ -46,6 +54,31 @@ const MODE_TITLE: Record<ComposerMode, string> = {
  * the tab mid-sentence rarely loses more than this much typing. */
 const AUTOSAVE_DEBOUNCE_MS = 2000;
 
+/**
+ * What the composer says about files that didn't reach the draft as the
+ * person meant: refused for what they are (the server's own reasons), held
+ * back by a full mailbox, or taken off while uploading and still on the draft.
+ */
+function fileTrouble(refusals: string[], noRoom: string[], stuck: string[]): string {
+  const said: string[] = [];
+  if (refusals.length > 0) {
+    said.push(`${refusals.join(" ")} ${refusals.length === 1 ? "It has" : "They have"} been removed from this message.`);
+  }
+  if (noRoom.length > 0) {
+    const one = noRoom.length === 1;
+    said.push(
+      `Your mailbox is full, so ${noRoom.join(", ")} couldn't be attached. ${one ? "It stays" : "They stay"} on this message — free up space (empty Trash, or delete mail with large attachments) and send again, or remove ${one ? "it" : "them"}.`
+    );
+  }
+  if (stuck.length > 0) {
+    const one = stuck.length === 1;
+    said.push(
+      `${stuck.join(", ")} ${one ? "was" : "were"} still uploading when you removed ${one ? "it" : "them"}, and couldn't be taken off the draft. Remove ${one ? "it" : "them"} again.`
+    );
+  }
+  return said.join(" ");
+}
+
 export function ComposeModal({
   open,
   mode,
@@ -78,6 +111,23 @@ export function ComposeModal({
   const [to, setTo] = useState<string[]>([]);
   const [cc, setCc] = useState<string[]>([]);
   const [bcc, setBcc] = useState<string[]>([]);
+  // What is typed in each recipient field but isn't an address yet. The field
+  // keeps it, marked, so Send can stop instead of quietly leaving someone out.
+  const leftoverRef = useRef({ to: "", cc: "", bcc: "" });
+  const keepLeftover = useMemo(
+    () => ({
+      to: (text: string) => {
+        leftoverRef.current.to = text;
+      },
+      cc: (text: string) => {
+        leftoverRef.current.cc = text;
+      },
+      bcc: (text: string) => {
+        leftoverRef.current.bcc = text;
+      },
+    }),
+    []
+  );
   const [showBcc, setShowBcc] = useState(false);
   const [subject, setSubject] = useState("");
   const [bodyHtml, setBodyHtml] = useState("");
@@ -86,11 +136,17 @@ export function ComposeModal({
   // Files picked but not yet on the draft, and attachments the draft has.
   const [files, setFiles] = useState<File[]>([]);
   const [attached, setAttached] = useState<MailAttachment[]>([]);
+  // Picked files the mailbox had no room for, marked on their tiles until they
+  // go up or are taken off. (noRoomRef below holds the same files for syncs.)
+  const [noRoomFiles, setNoRoomFiles] = useState<File[]>([]);
   const [uploading, setUploading] = useState(false);
   // Which attachment the viewer is showing, if it is open.
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ kind: "gate" | "ok" | "err"; text: string } | null>(null);
+  // The text of addFiles' own last notice: a clean pick takes that down, and
+  // never a notice something else put up.
+  const pickNoticeRef = useRef<string | null>(null);
   const { data: sigData } = useSignature();
 
   // Autosave. draftId is null until the first save actually creates a
@@ -110,7 +166,19 @@ export function ComposeModal({
   const filesRef = useRef<File[]>([]);
   filesRef.current = files;
   const uploadedRef = useRef(new WeakSet<File>());
+  /** Files the mailbox had no room for: autosave leaves them; Send tries again. */
+  const noRoomRef = useRef(new WeakSet<File>());
+  // Files refused for what they are, and files the person took off. filesRef
+  // lags a render behind, so a sync can't rely on it alone to leave them out.
+  const refusedRef = useRef(new WeakSet<File>());
+  const removedRef = useRef(new WeakSet<File>());
+  // What syncs have said that no Send, Schedule or Save draft has stopped for
+  // yet. An autosave's notice is easily missed, or replaced, before Send.
+  const unreportedRef = useRef<{ refusals: string[]; stuck: MailAttachment[] }>({ refusals: [], stuck: [] });
   const syncingRef = useRef<Promise<void>>(Promise.resolve());
+  // Counts the composer's openings. It stays mounted while closed, so work
+  // started for one message checks this before it touches the next.
+  const sessionRef = useRef(0);
   // One Idempotency-Key per file, kept for every retry of that file, so an
   // upload whose answer was lost is not stored twice (a different file gets
   // a different key — reusing one would replay the first file's answer).
@@ -161,14 +229,30 @@ export function ComposeModal({
       prefilledRef.current = null;
       return;
     }
+    // A new session. Work the last one still has in flight sees this and
+    // stops before it touches the new one, and nothing here waits for it, so
+    // what that work would have reset when it finished is reset here.
+    sessionRef.current += 1;
+    syncingRef.current = Promise.resolve();
+    setBusy(false);
+    setSaving(false);
+    setUploading(false);
     setShowBcc(false);
     setFiles([]);
     setAttached([]);
+    setNoRoomFiles([]);
     setNotice(null);
     setSavedAt(null);
     setShowQuote(false);
+    setPreviewIndex(null);
     creatingRef.current = null;
     uploadedRef.current = new WeakSet();
+    noRoomRef.current = new WeakSet();
+    refusedRef.current = new WeakSet();
+    removedRef.current = new WeakSet();
+    unreportedRef.current = { refusals: [], stuck: [] };
+    pickNoticeRef.current = null;
+    leftoverRef.current = { to: "", cc: "", bcc: "" };
     fileKeysRef.current = new WeakMap();
     actionKeysRef.current = new Map();
     sendUnconfirmedRef.current = false;
@@ -229,6 +313,7 @@ export function ComposeModal({
   const ensureDraft = async (): Promise<string> => {
     if (draftIdRef.current) return draftIdRef.current;
     if (!creatingRef.current) {
+      const session = sessionRef.current;
       creatingRef.current = submit
         .mutateAsync({
           mode,
@@ -242,34 +327,160 @@ export function ComposeModal({
           includesQuote: quote ? true : undefined,
         })
         .then((result) => {
-          draftIdRef.current = result.draftId;
-          setDraftId(result.draftId);
+          // Not if the composer has been opened again for another message
+          // meanwhile: that one would then save over this draft.
+          if (sessionRef.current === session) {
+            draftIdRef.current = result.draftId;
+            setDraftId(result.draftId);
+          }
           return result.draftId;
         })
         .catch((err) => {
-          creatingRef.current = null;
+          if (sessionRef.current === session) creatingRef.current = null;
           throw err;
         });
     }
     return creatingRef.current;
   };
 
-  /** Puts every picked file on the draft. Each file is uploaded once. */
-  const syncAttachments = (id: string): Promise<void> => {
+  /** A file the mailbox had no room for that has since gone up, been refused or been taken off. */
+  const forgetNoRoom = (file: File) => {
+    noRoomRef.current.delete(file);
+    setNoRoomFiles((prev) => (prev.includes(file) ? prev.filter((f) => f !== file) : prev));
+  };
+
+  /**
+   * Puts every picked file on the draft. Each file is uploaded once.
+   *
+   * A file the server refuses for what it is — a ZIP holding a program, a
+   * renamed executable, an archive that would unpack to gigabytes — is taken
+   * off the message and the reason shown the moment it is refused, even
+   * during a silent autosave: left in place it would fail every Send without
+   * saying why. The other files still upload. The refusal is also kept until
+   * a Send, Schedule or Save draft (`explicit`) has stopped once to say it:
+   * otherwise a Send pressed while an autosave is still uploading would go
+   * out without the file, and the notice would close with the composer.
+   *
+   * A file the mailbox has no room for is not the file's fault, so it stays
+   * on the message, marked, with the reason shown. Autosave does not upload
+   * it again on every pause in typing; Send and Save draft do, and stop
+   * while there is still no room.
+   *
+   * A file taken off while the sync is under way is not uploaded. One taken
+   * off while it was uploading is deleted from the draft again — or, if
+   * that fails, shown on the draft so it can be removed rather than sent
+   * unseen, and kept for the next Send to stop at like a refusal.
+   *
+   * Any other failure stops the sync. What was already said is still said,
+   * in front of that failure's own message.
+   *
+   * A sync belongs to the session that started it. Once the composer has
+   * been opened again for another message, it stops quietly before its next
+   * upload and changes nothing in the new session.
+   */
+  const syncAttachments = (id: string, explicit: boolean): Promise<void> => {
+    const session = sessionRef.current;
+    const current = () => sessionRef.current === session;
     const next = syncingRef.current.catch(() => undefined).then(async () => {
-      const pending = filesRef.current.filter((file) => !uploadedRef.current.has(file));
-      if (pending.length === 0) return;
-      setUploading(true);
-      try {
-        for (const file of pending) {
-          const attachment = await withRetry(() => uploadAttachment(id, file, keyFor(file)));
-          uploadedRef.current.add(file);
-          setFiles((prev) => prev.filter((f) => f !== file));
-          setAttached((prev) => [...prev, attachment]);
+      if (!current()) return;
+      const pending = filesRef.current.filter(
+        (file) =>
+          !uploadedRef.current.has(file) &&
+          !refusedRef.current.has(file) &&
+          !removedRef.current.has(file) &&
+          (explicit || !noRoomRef.current.has(file))
+      );
+      // The files themselves, not their names: one the person takes off after
+      // the mailbox turned it away is no longer mentioned, nor stopped for.
+      const noRoom: File[] = [];
+      let failure: unknown = null;
+      const trouble = () =>
+        fileTrouble(
+          unreportedRef.current.refusals,
+          noRoom.filter((file) => !removedRef.current.has(file)).map((file) => file.name),
+          unreportedRef.current.stuck.map((attachment) => attachment.fileName)
+        );
+      // Said the moment it happens, with everything said so far — even from
+      // a silent autosave, which swallows what it throws. Remembered, so an
+      // autosave can stop short of "Draft saved".
+      const said = { anything: false };
+      const say = () => {
+        said.anything = true;
+        setNotice({ kind: "err", text: trouble() });
+      };
+      if (pending.length > 0) {
+        setUploading(true);
+        try {
+          for (const file of pending) {
+            if (!current()) return;
+            if (removedRef.current.has(file)) continue;
+            const key = keyFor(file);
+            try {
+              const attachment = await withRetry(() => uploadAttachment(id, file, key));
+              if (!current()) return;
+              if (removedRef.current.has(file)) {
+                // Taken off while it was on its way up: off the draft too.
+                const gone = await deleteAttachment(id, attachment.id).then(
+                  () => true,
+                  () => false
+                );
+                if (!current()) return;
+                if (!gone) {
+                  setAttached((prev) => [...prev, attachment]);
+                  unreportedRef.current.stuck.push(attachment);
+                  say();
+                }
+                continue;
+              }
+              uploadedRef.current.add(file);
+              forgetNoRoom(file);
+              setFiles((prev) => prev.filter((f) => f !== file));
+              setAttached((prev) => [...prev, attachment]);
+            } catch (err) {
+              if (!current()) return;
+              // A file taken off meanwhile that was refused, or had no room,
+              // isn't on the draft and needs no word. Any other failure still
+              // stops the sync: the file may have been stored all the same.
+              const removed = removedRef.current.has(file);
+              if (isFileRefusal(err)) {
+                refusedRef.current.add(file);
+                if (removed) continue;
+                forgetNoRoom(file);
+                setFiles((prev) => prev.filter((f) => f !== file));
+                unreportedRef.current.refusals.push(err.message);
+                say();
+              } else if (isStorageFull(err)) {
+                if (removed) continue;
+                noRoomRef.current.add(file);
+                setNoRoomFiles((prev) => (prev.includes(file) ? prev : [...prev, file]));
+                noRoom.push(file);
+                say();
+              } else {
+                failure = err;
+                break;
+              }
+            }
+          }
+        } finally {
+          if (current()) setUploading(false);
         }
-      } finally {
-        setUploading(false);
       }
+      if (explicit) {
+        // Said once, to the Send, Schedule or Save draft that asked; then forgotten.
+        const text = trouble();
+        unreportedRef.current = { refusals: [], stuck: [] };
+        if (failure !== null) {
+          if (!text) throw failure;
+          const reason = failure instanceof Error ? failure.message : "Something went wrong. Try again.";
+          throw new Error(`${text} ${reason}`);
+        }
+        if (text) throw new Error(text);
+        return;
+      }
+      // An autosave keeps what it found for the next Send. It throws only so
+      // it doesn't say "Draft saved"; nobody sees what it throws.
+      if (failure !== null) throw failure;
+      if (said.anything) throw new Error(trouble());
     });
     syncingRef.current = next;
     return next;
@@ -296,23 +507,33 @@ export function ComposeModal({
       : typed || subject.trim().length > 0 || to.length > 0 || files.length > 0;
     if (!hasContent) return;
 
+    // The session this save belongs to: if the composer is opened again for
+    // another message meanwhile, the save stops and leaves that one alone.
+    const session = sessionRef.current;
+    const current = () => sessionRef.current === session;
     const t = setTimeout(async () => {
-      if (busyRef.current) return;
+      if (busyRef.current || !current()) return;
       setSaving(true);
       try {
         const existing = draftIdRef.current;
         const id = await ensureDraft();
+        if (!current()) return;
         // A draft created just now already holds this content (apart from
         // edited reply recipients, which the update below carries).
         if (existing || isReply) await saveBody(id);
-        await syncAttachments(id);
-        setSavedAt(new Date());
+        if (!current()) return;
+        await syncAttachments(id, false);
+        if (!current()) return;
+        // Not while a file the mailbox had no room for is waiting: the draft
+        // doesn't have it, so it isn't saved as it stands.
+        if (!filesRef.current.some((file) => noRoomRef.current.has(file))) setSavedAt(new Date());
       } catch {
         // Autosave failures stay silent — they shouldn't interrupt typing.
-        // The explicit Send / Save draft buttons still surface errors via
-        // the `notice` banner below.
+        // (A file refused, or held back by a full mailbox, is still said at
+        // once by syncAttachments.) The explicit Send / Save draft buttons
+        // surface errors via the `notice` banner below.
       } finally {
-        setSaving(false);
+        if (current()) setSaving(false);
       }
     }, AUTOSAVE_DEBOUNCE_MS);
 
@@ -322,8 +543,9 @@ export function ComposeModal({
 
   if (!open) return null;
 
-  const addFiles = (incoming: FileList | null) => {
+  const addFiles = async (incoming: FileList | null) => {
     if (!incoming) return;
+    const session = sessionRef.current;
     const arr = Array.from(incoming);
     // Deduplicate by name+size, against both pending and attached files.
     const existing = new Set([
@@ -331,24 +553,49 @@ export function ComposeModal({
       ...attached.map((a) => `${a.fileName}:${a.sizeBytes}`),
     ]);
     const fresh = arr.filter((f) => !existing.has(`${f.name}:${f.size}`));
-    // Refused here, with the reason, rather than after an upload fails.
-    const problems = fresh.map(attachmentProblem).filter((problem): problem is string => problem !== null);
-    const accepted = fresh.filter((f) => attachmentProblem(f) === null);
-    if (problems.length > 0) setNotice({ kind: "err", text: problems.join(" ") });
-    else setNotice(null);
-    setFiles((prev) => [...prev, ...accepted]);
+    // Refused here, with the reason, rather than after an upload fails. A
+    // .zip is also checked to really be one; the server then checks inside it.
+    const verdicts = await Promise.all(
+      fresh.map(async (file) => attachmentProblem(file) ?? (await zipSignatureProblem(file).catch(() => null)))
+    );
+    // Picked in a composer that has since been opened again for another message.
+    if (sessionRef.current !== session) return;
+    const problems = verdicts.filter((problem): problem is string => problem !== null);
+    const accepted = fresh.filter((_, i) => verdicts[i] === null);
+    if (problems.length > 0) {
+      const text = problems.join(" ");
+      pickNoticeRef.current = text;
+      setNotice({ kind: "err", text });
+    } else {
+      // A clean pick takes down what the last pick said, and only that: a
+      // refusal or a full mailbox still stands until it is dealt with.
+      const own = pickNoticeRef.current;
+      pickNoticeRef.current = null;
+      if (own !== null) setNotice((prev) => (prev?.text === own ? null : prev));
+    }
+    // Against the list as it is now: a second pick may have landed meanwhile.
+    setFiles((prev) => [...prev, ...accepted.filter((f) => !prev.some((p) => p.name === f.name && p.size === f.size))]);
   };
 
   const removeFile = (file: File) => {
+    // Remembered for a sync already under way: it skips the file, or takes
+    // it off the draft again if it is uploading right now.
+    removedRef.current.add(file);
+    forgetNoRoom(file);
     setFiles((prev) => prev.filter((f) => f !== file));
   };
 
   const removeAttached = async (attachment: MailAttachment) => {
     if (!draftId) return;
+    const session = sessionRef.current;
     try {
       await deleteAttachment(draftId, attachment.id);
+      if (sessionRef.current !== session) return;
       setAttached((prev) => prev.filter((a) => a.id !== attachment.id));
+      // Off the draft now, so a Send has nothing left to say about it.
+      unreportedRef.current.stuck = unreportedRef.current.stuck.filter((a) => a.id !== attachment.id);
     } catch (err) {
+      if (sessionRef.current !== session) return;
       setNotice({ kind: "err", text: err instanceof Error ? err.message : "Couldn't remove the attachment." });
     }
   };
@@ -366,6 +613,18 @@ export function ComposeModal({
   const run = async (action: "send" | "draft" | "schedule", scheduledAt?: Date) => {
     setNotice(null);
 
+    // Text left in a recipient field that never became an address. Sending
+    // without it would quietly leave out someone the person meant to write
+    // to; a draft may keep it unfinished.
+    if (action !== "draft") {
+      const leftovers = { To: leftoverRef.current.to, Cc: leftoverRef.current.cc, Bcc: leftoverRef.current.bcc };
+      for (const [label, text] of Object.entries(leftovers)) {
+        if (text.trim()) {
+          setNotice({ kind: "err", text: `"${text.trim()}" in ${label} isn't a complete email address. Finish it or clear it.` });
+          return;
+        }
+      }
+    }
     if (to.length === 0) {
       setNotice({ kind: "err", text: "Add at least one recipient." });
       return;
@@ -379,21 +638,30 @@ export function ComposeModal({
     // autosave made), write the current content to it, put the attachments
     // on it, then act on it. Creating-and-sending in one go would skip the
     // attachments and any edits to a reply's recipients.
+    // If the composer is opened again for another message meanwhile, this
+    // stops at its next step. It never sends a message whose files stopped
+    // uploading, and it puts no notice on, holds up or closes the new one.
+    const session = sessionRef.current;
+    const current = () => sessionRef.current === session;
     setBusy(true);
     try {
       const id = await ensureDraft();
+      if (!current()) return;
       // After a send whose outcome is unknown, the draft may already be
       // gone; saving it again would fail. Retry just the send, same key.
       const resumingSend = action === "send" && sendUnconfirmedRef.current;
       if (!resumingSend) {
         await saveBody(id);
-        await syncAttachments(id);
+        if (!current()) return;
+        await syncAttachments(id, true);
+        if (!current()) return;
       }
       if (action === "send") {
         try {
           await withRetry(() => sendDraft(id, actionKey(id, "send")));
-          sendUnconfirmedRef.current = false;
+          if (current()) sendUnconfirmedRef.current = false;
         } catch (err) {
+          if (!current()) return;
           if (isRetryable(err)) {
             // It may have gone. Say so, and make the next Send safe.
             sendUnconfirmedRef.current = true;
@@ -419,9 +687,11 @@ export function ComposeModal({
       } else if (action === "schedule" && scheduledAt) {
         await withRetry(() => scheduleDraft(id, scheduledAt.toISOString(), actionKey(id, "schedule", scheduledAt.toISOString())));
       }
+      // Sent or scheduled: the lists change, whichever message the composer holds now.
       void qc.invalidateQueries({ queryKey: ["mail"] });
-      onClose();
+      if (current()) onClose();
     } catch (err) {
+      if (!current()) return;
       setNotice({
         kind: "err",
         text: err instanceof Error ? err.message : "Something went wrong. Try again.",
@@ -431,11 +701,13 @@ export function ComposeModal({
       const id = draftIdRef.current;
       if (id) {
         getMessage(id)
-          .then((item) => setAttached(item.message.attachments ?? []))
+          .then((item) => {
+            if (current()) setAttached(item.message.attachments ?? []);
+          })
           .catch(() => undefined);
       }
     } finally {
-      setBusy(false);
+      if (current()) setBusy(false);
     }
   };
 
@@ -444,7 +716,10 @@ export function ComposeModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-4">
-      <div className="absolute inset-0 bg-black/50" onClick={onClose} />
+      {/* Not closable while a Send, Schedule or Save draft is under way:
+          opening the composer again for another message would leave that
+          action stopped half-way, with the message still in Drafts. */}
+      <div className="absolute inset-0 bg-black/50" onClick={busy ? undefined : onClose} />
       <div
         role="dialog"
         aria-label={MODE_TITLE[mode]}
@@ -457,7 +732,13 @@ export function ComposeModal({
             <span className="text-xs text-[var(--ink3)]">
               {saving ? "Saving…" : savedAt ? `Draft saved ${savedAt.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}` : ""}
             </span>
-            <button onClick={onClose} aria-label="Close" className="rounded-md p-1.5 text-[var(--ink3)] hover:bg-[var(--s2)]">
+            <button
+              onClick={onClose}
+              disabled={busy}
+              aria-label="Close"
+              title={busy ? "Wait until this finishes" : undefined}
+              className="rounded-md p-1.5 text-[var(--ink3)] hover:bg-[var(--s2)] disabled:cursor-not-allowed disabled:opacity-40"
+            >
               <X className="h-5 w-5" />
             </button>
           </div>
@@ -497,16 +778,33 @@ export function ComposeModal({
             </p>
           )}
 
-          <div className="flex items-center gap-2">
-            <span className="w-9 shrink-0 text-xs md:text-sm font-medium text-[var(--ink3)]">To</span>
+          {/* Labels sit on the field's first line: a field can grow below it
+              (chips wrapping, or the hint about text that isn't an address). */}
+          <div className="flex items-start gap-2">
+            <span className="w-9 shrink-0 pt-2 text-xs md:text-sm font-medium text-[var(--ink3)]">To</span>
             <div className="min-w-0 flex-1" data-testid="compose-to">
-              <RecipientInput value={to} onChange={setTo} placeholder="Add recipients" autoFocus={!isReply} />
+              <RecipientInput
+                value={to}
+                onChange={setTo}
+                onDraftChange={keepLeftover.to}
+                placeholder="Add recipients"
+                autoFocus={!isReply}
+                label="To"
+                exclude={[...cc, ...bcc]}
+              />
             </div>
           </div>
           <div className="flex items-start gap-2">
             <span className="w-9 shrink-0 pt-2 text-xs md:text-sm font-medium text-[var(--ink3)]">Cc</span>
             <div className="min-w-0 flex-1" data-testid="compose-cc">
-              <RecipientInput value={cc} onChange={setCc} placeholder="Optional" />
+              <RecipientInput
+                value={cc}
+                onChange={setCc}
+                onDraftChange={keepLeftover.cc}
+                placeholder="Optional"
+                label="Cc"
+                exclude={[...to, ...bcc]}
+              />
             </div>
             {!showBcc && (
               <button
@@ -518,10 +816,17 @@ export function ComposeModal({
             )}
           </div>
           {showBcc && (
-            <div className="flex items-center gap-2">
-              <span className="w-9 shrink-0 text-xs md:text-sm font-medium text-[var(--ink3)]">Bcc</span>
-              <div className="min-w-0 flex-1">
-                <RecipientInput value={bcc} onChange={setBcc} placeholder="Optional" />
+            <div className="flex items-start gap-2">
+              <span className="w-9 shrink-0 pt-2 text-xs md:text-sm font-medium text-[var(--ink3)]">Bcc</span>
+              <div className="min-w-0 flex-1" data-testid="compose-bcc">
+                <RecipientInput
+                  value={bcc}
+                  onChange={setBcc}
+                  onDraftChange={keepLeftover.bcc}
+                  placeholder="Optional"
+                  label="Bcc"
+                  exclude={[...to, ...cc]}
+                />
               </div>
             </div>
           )}
@@ -598,6 +903,7 @@ export function ComposeModal({
                     item={previewItems[attached.length + i]}
                     testId="compose-attachment"
                     uploading={uploading}
+                    note={noRoomFiles.includes(file) ? "No room in mailbox" : null}
                     onOpen={() => setPreviewIndex(attached.length + i)}
                     onRemove={() => removeFile(file)}
                   />
@@ -648,7 +954,9 @@ export function ComposeModal({
             className="hidden"
             data-testid="compose-file-input"
             onChange={(e) => {
-              addFiles(e.target.files);
+              // addFiles copies the list before its first await, so clearing
+              // the input straight after is safe.
+              void addFiles(e.target.files);
               e.target.value = ""; // allow re-selecting same file
             }}
           />
@@ -665,7 +973,9 @@ export function ComposeModal({
       </div>
 
       {/* The attached files' viewer, over the composer. */}
-      {previewIndex !== null && previewItems.length > 0 && (
+      {/* Mounted even when the last file has just been taken off: the viewer
+          then closes itself, so a later file doesn't reopen it. */}
+      {previewIndex !== null && (
         <FilePreview items={previewItems} startIndex={previewIndex} onClose={() => setPreviewIndex(null)} />
       )}
     </div>

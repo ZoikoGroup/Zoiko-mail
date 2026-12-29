@@ -145,7 +145,7 @@ export function CalendarSidebar({
         )}
       </div>
 
-      <nav className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+      <nav className="relative min-h-0 flex-1 overflow-y-auto px-2 pb-3">
         <SectionTitle>Calendar</SectionTitle>
         <ul className="space-y-0.5">
           {CALENDAR_PAGES.map((page) => {
@@ -210,7 +210,8 @@ export function CalendarSidebar({
           <ul className="space-y-0.5" data-testid="my-calendars">
             {calendars.map((calendar) => (
               <li key={calendar.id} className="group flex items-center rounded-lg pr-1 hover:bg-[var(--s2)]">
-                <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 px-3 py-1.5 text-[13px] text-[var(--ink2)]">
+                {/* relative: holds the hidden checkbox here; loose, it stretches the page and a click jumps to it. */}
+                <label className="relative flex min-w-0 flex-1 cursor-pointer items-center gap-3 px-3 py-1.5 text-[13px] text-[var(--ink2)]">
                   <input
                     type="checkbox"
                     className="peer sr-only"

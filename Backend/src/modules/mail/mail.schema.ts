@@ -250,6 +250,15 @@ export const listMailSchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(25),
 });
+// The composer's To/Cc/Bcc autocomplete. What the person has typed so far;
+// one character is enough to start suggesting.
+export const recipientSuggestionsQuerySchema = z.object({
+  // Control characters (NUL above all, which Postgres refuses in text) are
+  // dropped first: they are never part of a name or an address. \p{Cc} is
+  // every C0 and C1 control, DEL included.
+  q: z.string().transform((value) => value.replace(/\p{Cc}/gu, "")).pipe(z.string().trim().min(1).max(100)),
+  limit: z.coerce.number().int().min(1).max(20).default(8),
+});
 export const adminDeliveryEventsQuerySchema = z.object({
   type: z.enum([
     "ACCEPTED", "QUEUED", "DELIVERED", "DEFERRED", "FAILED", "BOUNCED",

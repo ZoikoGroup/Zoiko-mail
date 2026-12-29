@@ -11,6 +11,7 @@ import { __mfaInternals } from "../src/modules/auth/mfa.service.js";
  *
  *   npx tsx scripts/e2e-realtime-fixture.ts create [--staff]   → prints the fixture as JSON
  *   npx tsx scripts/e2e-realtime-fixture.ts delete <tenantId>
+ *   npx tsx scripts/e2e-realtime-fixture.ts block-attachment <tenantId> <fileName> [check]
  *
  * Two Members, each with a mailbox on a made-up domain, signing in with the
  * Member login (no second factor). With --staff, also an Owner, an Admin and
@@ -119,8 +120,31 @@ async function remove(tenantId: string) {
   });
 }
 
-const [command, argument] = process.argv.slice(2);
-(command === "create" ? create(argument === "--staff") : command === "delete" && argument ? remove(argument) : Promise.reject(new Error("usage: create | delete <tenantId>")))
+/**
+ * Marks a stored attachment the way the inbound check marks a harmful one
+ * (scanStatus BLOCKED), so a browser test can see what a reader is shown
+ * without mailing a real program through the local stack.
+ */
+async function blockAttachment(tenantId: string, fileName: string, check: string) {
+  await withCrossTenant(async () => {
+    const tenant = await prisma.tenant.findUnique({ where: { id: tenantId }, select: { name: true } });
+    if (!tenant?.name.startsWith(PREFIX)) throw new Error(`Refusing to change ${tenantId}: not an e2e-rt workspace`);
+    const { count } = await prisma.messageAttachment.updateMany({
+      where: { tenantId, fileName },
+      data: { scanStatus: "BLOCKED", threatCategory: check },
+    });
+    if (count === 0) throw new Error(`No attachment named ${fileName} in ${tenantId}`);
+  });
+}
+
+const [command, argument, ...rest] = process.argv.slice(2);
+(command === "create"
+  ? create(argument === "--staff")
+  : command === "delete" && argument
+    ? remove(argument)
+    : command === "block-attachment" && argument && rest[0]
+      ? blockAttachment(argument, rest[0], rest[1] ?? "DANGEROUS_ENTRY")
+      : Promise.reject(new Error("usage: create | delete <tenantId> | block-attachment <tenantId> <fileName> [check]")))
   .catch((error) => {
     process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
     process.exitCode = 1;

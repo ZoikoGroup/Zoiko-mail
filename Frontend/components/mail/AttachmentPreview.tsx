@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import {
   Download,
@@ -21,6 +21,10 @@ import {
   Maximize2,
   RotateCcw,
   AlertCircle,
+  Folder,
+  Lock,
+  ShieldAlert,
+  ShieldCheck,
 } from "lucide-react";
 import { getAccessToken } from "@/lib/auth-storage";
 import type { MailAttachment } from "@/lib/mail-api";
@@ -46,7 +50,12 @@ import { Spinner } from "@/components/ui/Spinner";
  *   .docx                     drawn into the page by docx-preview
  *   .doc                      its text, read by the server (word-extractor):
  *                             no browser library renders the binary format
+ *   .zip                      its listing, read by the server from the
+ *                             archive's directory; nothing is unpacked
  *   anything else             its details and a download
+ *
+ * A received file the server blocked (a program, or a ZIP hiding one) shows
+ * why, and offers neither a preview nor a download.
  */
 
 // ── Badges ──────────────────────────────────────────────────────────────────
@@ -93,6 +102,28 @@ export function FileTypeBadge({ kind }: { kind: FileKind }) {
 
 // ── Preview items ────────────────────────────────────────────────────────────
 
+/** One file or folder inside a ZIP, as the server read it from the archive's directory. */
+export interface ArchiveEntry {
+  /** Path inside the archive; a nested archive's entries are prefixed "outer.zip › ". */
+  name: string;
+  directory: boolean;
+  size: number;
+  compressedSize: number;
+  encrypted: boolean;
+}
+
+export interface ArchiveListing {
+  entries: ArchiveEntry[];
+  fileCount: number;
+  totalSize: number;
+  encrypted: boolean;
+  nestedArchives: number;
+  truncated: boolean;
+}
+
+/** What the server reads out of a file the browser can't draw: a .doc's text, a .zip's listing. */
+export type ServerPreview = ({ kind: "text"; text: string; truncated: boolean }) | ({ kind: "archive" } & ArchiveListing);
+
 /** Anything the tiles and viewer can show: a stored attachment, or a file in the composer. */
 export interface PreviewItem {
   key: string;
@@ -100,14 +131,111 @@ export interface PreviewItem {
   contentType: string;
   sizeBytes: number;
   load: () => Promise<Blob>;
-  /** A .doc's text, read by the server. */
-  loadDocText: () => Promise<{ text: string; truncated: boolean }>;
+  /** A .doc's text or a .zip's listing, read by the server. */
+  loadServerPreview: () => Promise<ServerPreview>;
   download: () => void;
+  /** Set when the file was stopped for carrying something harmful: it can't be opened or downloaded. */
+  blocked?: { reason: string } | null;
 }
 
 async function readError(res: Response, fallback: string): Promise<never> {
   const body = await res.json().catch(() => ({}));
-  throw new ApiError(res.status, body?.error?.message || fallback, body?.error?.code);
+  throw new ApiError(res.status, body?.error?.message || fallback, body?.error?.code, body?.error?.details);
+}
+
+/** A server preview answer; one without a kind is a .doc's text from an older API. */
+function asServerPreview(data: unknown): ServerPreview {
+  const value = data as Partial<ServerPreview> & { text?: string; truncated?: boolean };
+  if (value?.kind === "archive") return value as ServerPreview;
+  return { kind: "text", text: value?.text ?? "", truncated: Boolean(value?.truncated) };
+}
+
+/**
+ * Why an attachment was blocked, in words, from the check that stopped it.
+ * One entry for each InspectionCode in the server's attachment-inspection.ts,
+ * and for MALWARE, which delivery protection records on every attachment of a
+ * message a malware scan flagged. A check missing here falls back to the
+ * vague reason below, so a new one needs its words added.
+ */
+const BLOCK_REASONS: Record<string, string> = {
+  EXECUTABLE_CONTENT: "It contains a program, which could run on your computer.",
+  DANGEROUS_ENTRY: "The archive holds a file type that can run code on your computer.",
+  DANGEROUS_FILE: "This file type can run code on your computer.",
+  ZIP_BOMB: "The archive unpacks to far more than its size — a known way to crash computers.",
+  ZIP_TOO_LARGE_UNPACKED: "The archive unpacks to more than 1 GB.",
+  ZIP_TOO_MANY_ENTRIES: "The archive holds more files than can be checked.",
+  ZIP_UNSAFE_PATH: "The archive tries to place files outside the folder it is unpacked into.",
+  ZIP_SYMLINK: "The archive contains links that could point at other files on your computer.",
+  ZIP_NESTED_TOO_DEEP: "The archive hides archives inside archives too deep to check.",
+  ZIP_NESTED_ENCRYPTED: "The archive hides a password-protected archive that can't be checked.",
+  ZIP_NESTED_TOO_LARGE: "The archive hides an archive too large to check.",
+  ZIP_UNREADABLE_ENTRY: "The archive uses a packing method that can't be checked.",
+  ZIP_CORRUPT: "The archive is damaged and couldn't be checked.",
+  ZIP_SPLIT: "Split archives can't be checked.",
+  NOT_A_ZIP: "It is named .zip but is not a ZIP archive.",
+  MALWARE: "A security scan found malware in this message.",
+};
+
+export function blockedReason(threatCategory: string | null | undefined): string {
+  return (threatCategory && BLOCK_REASONS[threatCategory]) || "It could harm your computer.";
+}
+
+// ── Blocked on opening ───────────────────────────────────────────────────────
+
+/**
+ * Files the server found harmful after the list was drawn: an archive stored
+ * before archives were checked is checked the first time it is opened, and a
+ * file picked in the composer is checked when previewed. From then on its
+ * tile and viewer show it as blocked and offer no download. The mark is kept
+ * until the page is reloaded, by when the server lists a stored file as
+ * BLOCKED itself: the check that refused it also recorded it. Keyed like
+ * PreviewItem.key.
+ */
+const foundBlocked = new Map<string, string>();
+const foundBlockedListeners = new Set<() => void>();
+
+function subscribeFoundBlocked(listener: () => void) {
+  foundBlockedListeners.add(listener);
+  return () => {
+    foundBlockedListeners.delete(listener);
+  };
+}
+
+/**
+ * The reason, when an error is the server's verdict that the file itself is
+ * harmful: code ATTACHMENT_BLOCKED, with the check that stopped it in
+ * `details.check` — a 403 from a stored attachment's download or preview, a
+ * 422 from a composer file's preview. Any other refusal, a 403 FORBIDDEN
+ * included (a quarantined message, a shared inbox one can no longer read, a
+ * missing capability), says nothing about the file: it is shown as an
+ * ordinary error and leaves no mark, so the file opens again once access
+ * returns.
+ */
+function blockedBy(error: unknown): string | null {
+  if (!(error instanceof ApiError) || error.code !== "ATTACHMENT_BLOCKED") return null;
+  const details = error.details;
+  const check = details && !Array.isArray(details) ? (details as { check?: unknown }).check : undefined;
+  return blockedReason(typeof check === "string" ? check : null);
+}
+
+function markBlocked(key: string, error: unknown): boolean {
+  const reason = blockedBy(error);
+  if (!reason) return false;
+  if (foundBlocked.get(key) !== reason) {
+    foundBlocked.set(key, reason);
+    foundBlockedListeners.forEach((listener) => listener());
+  }
+  return true;
+}
+
+/** Why an item can't be opened or downloaded, if it can't: known up front, or found on opening. */
+function useBlockedReason(item: PreviewItem | null): string | null {
+  const found = useSyncExternalStore(
+    subscribeFoundBlocked,
+    () => (item ? foundBlocked.get(item.key) ?? null : null),
+    () => null
+  );
+  return item?.blocked?.reason ?? found;
 }
 
 /** A stored attachment, on a received message or on one's own draft. */
@@ -126,13 +254,18 @@ export function attachmentPreviewItem(messageId: string, attachment: MailAttachm
       if (!res.ok) return readError(res, "Couldn't load this attachment");
       return res.blob();
     },
-    loadDocText: async () => {
+    loadServerPreview: async () => {
       const url = `${API_BASE}/mail/${messageId}/attachments/${attachment.id}/preview${mailboxId ? `?mailboxId=${mailboxId}` : ""}`;
       const res = await fetch(url, { headers: auth() });
-      if (!res.ok) return readError(res, "Couldn't preview this document");
-      return (await res.json()).data;
+      if (!res.ok) return readError(res, "Couldn't preview this file");
+      return asServerPreview((await res.json()).data);
     },
-    download: () => void downloadAttachment(messageId, attachment, mailboxId),
+    download: () => {
+      downloadAttachment(messageId, attachment, mailboxId).catch((error: unknown) => {
+        markBlocked(`att:${attachment.id}`, error);
+      });
+    },
+    blocked: attachment.scanStatus === "BLOCKED" ? { reason: blockedReason(attachment.threatCategory) } : null,
   };
 }
 
@@ -144,7 +277,7 @@ export function localFilePreviewItem(file: File, key: string): PreviewItem {
     contentType: file.type,
     sizeBytes: file.size,
     load: async () => file,
-    loadDocText: async () => {
+    loadServerPreview: async () => {
       // Read by the server and answered; nothing is stored.
       const token = getAccessToken();
       const form = new FormData();
@@ -154,8 +287,8 @@ export function localFilePreviewItem(file: File, key: string): PreviewItem {
         headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), "Idempotency-Key": newIdempotencyKey() },
         body: form,
       });
-      if (!res.ok) return readError(res, "Couldn't preview this document");
-      return (await res.json()).data;
+      if (!res.ok) return readError(res, "Couldn't preview this file");
+      return asServerPreview((await res.json()).data);
     },
     download: () => {
       const url = URL.createObjectURL(file);
@@ -179,7 +312,7 @@ export function localFilePreviewItem(file: File, key: string): PreviewItem {
  */
 const CACHE_LIMIT = 40;
 const blobCache = new Map<string, Promise<Blob>>();
-const docTextCache = new Map<string, Promise<{ text: string; truncated: boolean }>>();
+const serverPreviewCache = new Map<string, Promise<ServerPreview>>();
 
 function cached<T>(cache: Map<string, Promise<T>>, key: string, load: () => Promise<T>): Promise<T> {
   let entry = cache.get(key);
@@ -214,24 +347,27 @@ interface PreviewData {
   blob?: Blob;
   text?: string;
   truncated?: boolean;
+  archive?: ArchiveListing;
 }
 
-/** Loads what an item's preview mode needs. `active` false loads nothing. */
+/** Loads what an item's preview mode needs. `active` false loads nothing; neither does a blocked file. */
 function usePreviewData(item: PreviewItem | null, mode: PreviewMode | null, active = true) {
   const [data, setData] = useState<PreviewData>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
   const load = item?.load;
-  const loadDocText = item?.loadDocText;
+  const loadServerPreview = item?.loadServerPreview;
+  const blocked = Boolean(useBlockedReason(item));
 
   useEffect(() => {
-    if (!item || !mode || !active || !load || !loadDocText) return;
+    if (!item || !mode || !active || blocked || !load || !loadServerPreview) return;
     let cancelled = false;
     let revoke = "";
     setData({ status: "loading" });
     const kind = fileKind(item.fileName, item.contentType);
     const run = async (): Promise<PreviewData> => {
-      if (mode === "doc") {
-        const result = await cached(docTextCache, item.key, loadDocText);
+      if (mode === "doc" || mode === "archive") {
+        const result = await cached(serverPreviewCache, item.key, loadServerPreview);
+        if (result.kind === "archive") return { status: "ready", archive: result };
         return { status: "ready", text: result.text, truncated: result.truncated };
       }
       const blob = await cached(blobCache, item.key, load);
@@ -252,6 +388,8 @@ function usePreviewData(item: PreviewItem | null, mode: PreviewMode | null, acti
         setData(result);
       })
       .catch((error: unknown) => {
+        // A file refused as harmful is shown as blocked, wherever it is drawn.
+        markBlocked(item.key, error);
         if (!cancelled) setData({ status: "error", error: error instanceof Error ? error.message : "Couldn't load this file" });
       });
     return () => {
@@ -260,12 +398,12 @@ function usePreviewData(item: PreviewItem | null, mode: PreviewMode | null, acti
     };
     // The key identifies the file; load functions are recreated with it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [item?.key, mode, active, attempt]);
+  }, [item?.key, mode, active, blocked, attempt]);
 
   const retry = useCallback(() => {
     if (item) {
       blobCache.delete(item.key);
-      docTextCache.delete(item.key);
+      serverPreviewCache.delete(item.key);
     }
     setAttempt((n) => n + 1);
   }, [item]);
@@ -274,6 +412,137 @@ function usePreviewData(item: PreviewItem | null, mode: PreviewMode | null, acti
 }
 
 // ── Renderers ────────────────────────────────────────────────────────────────
+
+/** "folder/sub/" and "file.txt" of a path inside an archive, nested-archive prefix included. */
+function splitEntryPath(name: string): { folder: string; base: string } {
+  const trimmed = name.endsWith("/") ? name.slice(0, -1) : name;
+  const cut = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf(" › ") >= 0 ? trimmed.lastIndexOf(" › ") + 2 : -1);
+  return cut >= 0 ? { folder: trimmed.slice(0, cut + 1), base: trimmed.slice(cut + 1) } : { folder: "", base: trimmed };
+}
+
+/**
+ * What a ZIP holds, as the server listed it: every file with its size, read
+ * from the archive's directory without unpacking anything. The thumbnail
+ * shows the first few names; the viewer, the full table.
+ */
+function ArchiveView({ listing, compact = false }: { listing: ArchiveListing; compact?: boolean }) {
+  const files = `${listing.fileCount.toLocaleString()} file${listing.fileCount === 1 ? "" : "s"}`;
+  if (compact) {
+    const shown = listing.entries.filter((e) => !e.directory).slice(0, 6);
+    return (
+      <div className="flex h-full flex-col bg-white px-3 py-2.5 text-left text-slate-700" data-testid="archive-thumbnail">
+        <ul className="min-h-0 flex-1 space-y-0.5 overflow-hidden text-[10.5px] leading-[15px]">
+          {/* By position too: an archive can list the same name twice. */}
+          {shown.map((entry, i) => (
+            <li key={`${i}:${entry.name}`} className="flex items-center gap-1 truncate">
+              <FileIcon className="h-2.5 w-2.5 shrink-0 text-slate-400" aria-hidden />
+              <span className="truncate">{splitEntryPath(entry.name).base}</span>
+            </li>
+          ))}
+          {shown.length === 0 && <li className="text-slate-400">Empty archive</li>}
+        </ul>
+        <div className="mt-1 shrink-0 border-t border-slate-200 pt-1 text-[10px] font-medium text-slate-500">
+          {files} · {formatBytes(listing.totalSize)} unpacked
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="mx-auto max-w-[980px] overflow-hidden rounded-lg bg-white text-slate-800 shadow-xl" data-testid="archive-listing">
+      <div className="border-b border-slate-200 px-5 py-4">
+        <p className="text-sm font-semibold">
+          {files} · {formatBytes(listing.totalSize)} unpacked
+        </p>
+        <p className="mt-1 flex items-center gap-1.5 text-xs text-slate-500">
+          <ShieldCheck className="h-3.5 w-3.5 text-green-600" aria-hidden />
+          Checked for programs, scripts and unsafe paths. Nothing has been unpacked.
+        </p>
+        {listing.encrypted && (
+          <p className="mt-1 flex items-center gap-1.5 text-xs text-amber-700">
+            <Lock className="h-3.5 w-3.5" aria-hidden />
+            Some files are password-protected: their names were checked, but their contents couldn&apos;t be.
+          </p>
+        )}
+        {listing.nestedArchives > 0 && (
+          <p className="mt-1 text-xs text-slate-500">
+            Holds {listing.nestedArchives} archive{listing.nestedArchives === 1 ? "" : "s"} of its own, listed below with their contents.
+          </p>
+        )}
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full text-left text-[13px]">
+          <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
+            <tr>
+              <th scope="col" className="px-5 py-2 font-semibold">Name</th>
+              <th scope="col" className="whitespace-nowrap px-5 py-2 text-right font-semibold">Size</th>
+            </tr>
+          </thead>
+          <tbody>
+            {listing.entries.map((entry, i) => {
+              const { folder, base } = splitEntryPath(entry.name);
+              return (
+                // By position too: an archive can list the same name twice.
+                <tr key={`${i}:${entry.name}`} className="border-t border-slate-100" data-testid="archive-entry">
+                  <td className="max-w-0 px-5 py-1.5">
+                    <span className="flex min-w-0 items-center gap-2">
+                      {entry.directory ? (
+                        <Folder className="h-4 w-4 shrink-0 text-amber-500" aria-label="Folder" />
+                      ) : (
+                        <FileIcon className="h-4 w-4 shrink-0 text-slate-400" aria-hidden />
+                      )}
+                      <span className="truncate" title={entry.name}>
+                        <span className="text-slate-400">{folder}</span>
+                        <span className={entry.directory ? "font-medium" : ""}>{base}</span>
+                      </span>
+                      {entry.encrypted && <Lock className="h-3.5 w-3.5 shrink-0 text-amber-600" aria-label="Password-protected" />}
+                    </span>
+                  </td>
+                  <td className="whitespace-nowrap px-5 py-1.5 text-right tabular-nums text-slate-500">
+                    {entry.directory ? "—" : formatBytes(entry.size)}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {listing.truncated && (
+        <p className="border-t border-slate-200 px-5 py-3 text-xs text-slate-500">
+          Showing the first {listing.entries.length.toLocaleString()} entries. Download the archive to see the rest.
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * A file stopped for carrying something harmful, in place of its picture.
+ * `own`: a file the person picked in the composer, rather than one sent to them.
+ */
+function BlockedNotice({ reason, compact = false, own = false }: { reason: string; compact?: boolean; own?: boolean }) {
+  if (compact) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-1.5 bg-[var(--crit-soft)] px-3 text-center" data-testid="attachment-blocked">
+        <ShieldAlert className="h-8 w-8 text-[var(--crit)]" aria-hidden />
+        <span className="text-[11px] font-medium text-[var(--crit)]">Blocked for your safety</span>
+      </div>
+    );
+  }
+  return (
+    <div className="flex h-full items-center justify-center p-6" role="alert">
+      <div className="max-w-sm text-center text-sm text-white/75" data-testid="attachment-blocked">
+        <ShieldAlert className="mx-auto mb-3 h-12 w-12 text-red-400" aria-hidden />
+        <p className="font-medium text-white">{own ? "This file can't be sent" : "This attachment was blocked for your safety"}</p>
+        <p className="mt-1">{reason}</p>
+        <p className="mt-3 text-white/55">
+          {own
+            ? "Zoiko Mail won't attach it. Remove it from the message, or share the file another way."
+            : "It can't be opened or downloaded. If you were expecting it, ask the sender to share it another way."}
+        </p>
+      </div>
+    </div>
+  );
+}
 
 /** A CSV as rows: quoted fields handled, enough to read a file. */
 function parseCsv(source: string, maxRows = 500): string[][] {
@@ -448,7 +717,9 @@ function TilePicture({ item, kind }: { item: PreviewItem; kind: FileKind }) {
   const mode = kind.preview && kind.preview !== "video" && kind.preview !== "audio" ? kind.preview : null;
   const data = usePreviewData(item, mode, mode !== null);
   const [docxFailed, setDocxFailed] = useState(false);
+  const blocked = useBlockedReason(item);
 
+  if (blocked) return <BlockedNotice reason={blocked} compact />;
   if (!mode) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2">
@@ -494,6 +765,8 @@ function TilePicture({ item, kind }: { item: PreviewItem; kind: FileKind }) {
           <DocxPages blob={data.blob!} thumbnail onFailed={() => setDocxFailed(true)} />
         </div>
       );
+    case "archive":
+      return data.archive ? <ArchiveView listing={data.archive} compact /> : null;
     default:
       return <TextPage text={data.text ?? ""} csv={kind.label === "CSV"} compact />;
   }
@@ -508,19 +781,28 @@ export function AttachmentTile({
   onOpen,
   onRemove,
   uploading = false,
+  note = null,
   testId,
 }: {
   item: PreviewItem;
   onOpen: () => void;
   onRemove?: () => void;
   uploading?: boolean;
+  /** Something wrong with this file that the person should see on the tile, such as "No room in mailbox". */
+  note?: string | null;
   testId: string;
 }) {
   const kind = fileKind(item.fileName, item.contentType);
+  const blocked = Boolean(useBlockedReason(item));
   return (
     <div
       data-testid={testId}
-      className={`group flex w-[188px] shrink-0 flex-col overflow-hidden rounded-xl border bg-[var(--s2)] transition hover:border-[var(--accent)] hover:shadow-md ${uploading ? "border-dashed border-[var(--border)]" : "border-[var(--border)]"}`}
+      data-blocked={blocked || undefined}
+      className={`group flex w-[188px] shrink-0 flex-col overflow-hidden rounded-xl border bg-[var(--s2)] transition hover:shadow-md ${
+        blocked
+          ? "border-[var(--crit)]"
+          : `hover:border-[var(--accent)] ${uploading ? "border-dashed border-[var(--border)]" : "border-[var(--border)]"}`
+      }`}
     >
       <button
         type="button"
@@ -543,8 +825,18 @@ export function AttachmentTile({
           <div className="mt-0.5 flex items-center gap-1.5 whitespace-nowrap text-[11px] text-[var(--ink3)]">
             <FileTypeBadge kind={kind} />
             <span>{formatBytes(item.sizeBytes)}</span>
-            {!kind.previewable && <span className="sr-only">· No preview, download to open</span>}
+            {blocked ? (
+              <span className="font-medium text-[var(--crit)]">Blocked</span>
+            ) : (
+              !kind.previewable && <span className="sr-only">· No preview, download to open</span>
+            )}
           </div>
+          {/* A line of its own: beside the type and size it would be cut short. */}
+          {note && (
+            <div className="mt-0.5 truncate text-[11px] font-medium text-[var(--crit)]" title={note} data-testid="attachment-note">
+              {note}
+            </div>
+          )}
         </div>
         <button
           type="button"
@@ -565,7 +857,7 @@ export function AttachmentTile({
           >
             <X className="h-3.5 w-3.5" />
           </button>
-        ) : (
+        ) : blocked ? null : (
           <button
             type="button"
             onClick={item.download}
@@ -606,7 +898,9 @@ function ViewerBody({
   const area = useRef<HTMLDivElement>(null);
   const [docxError, setDocxError] = useState<string | null>(null);
   const [natural, setNatural] = useState<{ w: number; h: number } | null>(null);
+  const blocked = useBlockedReason(item);
 
+  if (blocked) return <BlockedNotice reason={blocked} own={item.key.startsWith("local:")} />;
   if (!mode) {
     return (
       <div className="flex h-full items-center justify-center p-6">
@@ -710,6 +1004,12 @@ function ViewerBody({
           />
         </div>
       );
+    case "archive":
+      return (
+        <div className="h-full w-full overflow-auto bg-[#e7ebf0] px-4 py-6 sm:px-6 sm:py-8">
+          {data.archive && <ArchiveView listing={data.archive} />}
+        </div>
+      );
     default:
       // text, CSV, and a .doc's text
       return (
@@ -723,6 +1023,41 @@ function ViewerBody({
         </div>
       );
   }
+}
+
+/** The file the viewer has on show, as it was last seen: its key, and where it was in the list. */
+interface Shown {
+  key: string | null;
+  index: number;
+  fileName?: string;
+  sizeBytes?: number;
+}
+
+function shownAt(items: PreviewItem[], index: number): Shown {
+  const item = items[index];
+  return { key: item?.key ?? null, index, fileName: item?.fileName, sizeBytes: item?.sizeBytes };
+}
+
+/**
+ * Where the file on show is now; the list can change under an open viewer.
+ * By its key, while it has one. A pending file that has just uploaded comes
+ * back under a new key ("local:" becomes "att:") at the end of the stored
+ * files, which is where it was unless a file still waiting for room sat
+ * ahead of it; so it is looked for as the stored file of the same name and
+ * size, of which the composer never holds two. Failing both (the file was
+ * taken off), the position it was last seen at, kept inside the list.
+ */
+function shownIndex(items: PreviewItem[], shown: Shown): number {
+  if (items[shown.index]?.key === shown.key) return shown.index;
+  const byKey = items.findIndex((item) => item.key === shown.key);
+  if (byKey >= 0) return byKey;
+  if (shown.key?.startsWith("local:")) {
+    const uploaded = items.findIndex(
+      (item) => item.key.startsWith("att:") && item.fileName === shown.fileName && item.sizeBytes === shown.sizeBytes
+    );
+    if (uploaded >= 0) return uploaded;
+  }
+  return Math.min(shown.index, Math.max(items.length - 1, 0));
 }
 
 /**
@@ -740,8 +1075,18 @@ export function FilePreview({
   startIndex: number;
   onClose: () => void;
 }) {
-  const [index, setIndex] = useState(Math.min(startIndex, Math.max(items.length - 1, 0)));
+  // Followed by key, not position: when the composer takes off a refused file
+  // ahead of the one on show, the same file stays in view rather than its
+  // neighbour sliding into its place.
+  const [shown, setShown] = useState(() => shownAt(items, Math.min(startIndex, Math.max(items.length - 1, 0))));
+  const index = shownIndex(items, shown);
   const item = items[index] ?? null;
+  // Whatever is on show is adopted, key and position, so the next change to
+  // the list is followed from here. Set during render, as React allows for a
+  // component's own state: it renders again straight away, and settles once
+  // the two agree.
+  if (item && (item.key !== shown.key || index !== shown.index)) setShown(shownAt(items, index));
+  const blocked = useBlockedReason(item);
   const kind = item ? fileKind(item.fileName, item.contentType) : null;
   const zoomable = Boolean(kind?.preview && ZOOMABLE.includes(kind.preview));
   // "Fit" follows the window; a set zoom is kept until changed.
@@ -750,11 +1095,27 @@ export function FilePreview({
   const [fitScale, setFitScale] = useState(1);
   const scale = fit ? (kind?.preview === "image" ? fitScale : kind?.preview === "docx" ? fitScale : 1) : zoom;
 
+  // Each file opens fitted. By key, as the body below is redrawn: a file
+  // moving in the list keeps its zoom, and so does one that has just
+  // uploaded, whose stored copy (same name and size) replaces the picked one.
+  const lastFile = useRef<{ key: string; fileName: string; sizeBytes: number } | null>(null);
   useEffect(() => {
+    const before = lastFile.current;
+    lastFile.current = item ? { key: item.key, fileName: item.fileName, sizeBytes: item.sizeBytes } : null;
+    const uploaded =
+      before !== null &&
+      item !== null &&
+      before.key.startsWith("local:") &&
+      item.key.startsWith("att:") &&
+      before.fileName === item.fileName &&
+      before.sizeBytes === item.sizeBytes;
+    if (uploaded) return;
     setFit(true);
     setZoom(1);
     setFitScale(1);
-  }, [index]);
+    // The key says which file is on show; its name and size come with it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [item?.key]);
 
   const step = useCallback(
     (direction: 1 | -1) => {
@@ -769,8 +1130,15 @@ export function FilePreview({
     [scale]
   );
 
-  const prev = () => setIndex((i) => (i > 0 ? i - 1 : items.length - 1));
-  const next = () => setIndex((i) => (i < items.length - 1 ? i + 1 : 0));
+  const prev = () => setShown(shownAt(items, index > 0 ? index - 1 : items.length - 1));
+  const next = () => setShown(shownAt(items, index < items.length - 1 ? index + 1 : 0));
+
+  // Nothing left to show (the last file was taken off): close, rather than
+  // leave an invisible viewer holding the page's scroll.
+  const empty = items.length === 0;
+  useEffect(() => {
+    if (empty) onClose();
+  }, [empty, onClose]);
 
   const handleKey = useCallback(
     (e: KeyboardEvent) => {
@@ -789,7 +1157,7 @@ export function FilePreview({
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [onClose, items.length, zoomable, step]
+    [onClose, items, index, zoomable, step]
   );
 
   useEffect(() => {
@@ -876,9 +1244,11 @@ export function FilePreview({
           {kind.preview === "pdf" && <span className="hidden text-xs text-white/50 md:inline">Zoom and fit with the PDF toolbar</span>}
 
           <div className="ml-auto flex items-center gap-1">
-            <button onClick={item.download} className={control} title="Download" aria-label={`Download ${item.fileName}`}>
-              <Download className="h-5 w-5" />
-            </button>
+            {!blocked && (
+              <button onClick={item.download} className={control} title="Download" aria-label={`Download ${item.fileName}`}>
+                <Download className="h-5 w-5" />
+              </button>
+            )}
             <button onClick={onClose} className={control} title="Close (Esc)" aria-label="Close preview">
               <X className="h-5 w-5" />
             </button>
@@ -931,12 +1301,20 @@ export function AttachmentList({
   if (attachments.length === 0) return null;
   const items = attachments.map((att) => attachmentPreviewItem(messageId, att, mailboxId));
   const totalSize = attachments.reduce((sum, a) => sum + a.sizeBytes, 0);
+  // A blocked file is listed, so the reader knows it came, but never downloaded.
+  const downloadable = attachments.filter((a) => a.scanStatus !== "BLOCKED");
 
-  // One after another: browsers block a burst of simultaneous downloads.
+  // One after another: browsers block a burst of simultaneous downloads. A
+  // file the server blocks on opening is marked so and skipped; the rest
+  // still download.
   const downloadAll = async () => {
     setDownloadingAll(true);
     try {
-      for (const att of attachments) await downloadAttachment(messageId, att, mailboxId);
+      for (const att of downloadable) {
+        await downloadAttachment(messageId, att, mailboxId).catch((error: unknown) => {
+          markBlocked(`att:${att.id}`, error);
+        });
+      }
     } finally {
       setDownloadingAll(false);
     }
@@ -948,7 +1326,7 @@ export function AttachmentList({
         <span className="text-[12px] text-[var(--ink2)]">
           {attachments.length} attachment{attachments.length > 1 ? "s" : ""} · {formatBytes(totalSize)}
         </span>
-        {attachments.length > 1 && (
+        {downloadable.length > 1 && (
           <button
             type="button"
             onClick={() => void downloadAll()}

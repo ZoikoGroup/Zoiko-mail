@@ -36,7 +36,7 @@ function devDatabaseUrl(): string {
   return `postgresql://zoiko:${line.slice("POSTGRES_PASSWORD=".length)}@127.0.0.1:55432/zoiko_mail?schema=public`;
 }
 
-function fixtureScript(...args: string[]): string {
+export function fixtureScript(...args: string[]): string {
   return execFileSync(process.platform === "win32" ? "npx.cmd" : "npx", ["tsx", "scripts/e2e-realtime-fixture.ts", ...args], {
     cwd: BACKEND,
     env: { ...process.env, DATABASE_URL: devDatabaseUrl() },

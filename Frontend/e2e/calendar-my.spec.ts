@@ -375,3 +375,20 @@ test("invites a suggested colleague and a guest when creating an event", async (
     attendees: ["sarah@acme.test", "partner@outside.example"],
   });
 });
+
+test("ticking the last of many calendars does not scroll the whole app", async ({ page }) => {
+  const COUNT = 40;
+  const api = await openCalendar(page);
+  api.calendars = Array.from({ length: COUNT }, (_, i) => ({ ...CALENDARS[0], id: `many-${i}`, name: `Calendar ${i + 1}`, isDefault: i === 0 }));
+  await page.reload();
+  const list = page.getByTestId("my-calendars");
+  await expect(list.getByRole("checkbox")).toHaveCount(COUNT, { timeout: 60_000 });
+  await list.locator("label").last().click();
+  await expect(list.getByRole("checkbox").last()).not.toBeChecked();
+  const moved = await page.evaluate(() => {
+    window.scrollTo(0, 99_999);
+    return { page: window.scrollY, shell: document.querySelector(".zm-webmail")!.scrollTop, extra: document.documentElement.scrollHeight - window.innerHeight };
+  });
+  expect(moved).toEqual({ page: 0, shell: 0, extra: 0 });
+  await expect(list.locator("label").last()).toBeInViewport();
+});

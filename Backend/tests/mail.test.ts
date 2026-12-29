@@ -270,11 +270,13 @@ describe("Mail module", () => {
       where: { membershipId: owner.membershipId },
       data: { storageLimit: 2 },
     });
-    await request(app)
+    const full = await request(app)
       .post(`/api/v1/mail/drafts/${draft.body.data.id}/attachments`)
       .set(authHeader(owner.accessToken))
       .attach("file", Buffer.from("too large for quota"), { filename: "quota.txt", contentType: "text/plain" })
       .expect(413);
+    // Told apart from a file over the size limit: the composer keeps the file.
+    expect(full.body.error.details).toEqual({ reason: "MAILBOX_STORAGE_FULL" });
   });
 
   it("enforces persistent send limits and audited mailbox suspension", async () => {

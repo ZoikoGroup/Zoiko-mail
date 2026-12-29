@@ -76,7 +76,8 @@ export function CalendarChecklist({
     <ul className="space-y-0.5" data-testid={testId}>
       {calendars.map((calendar) => (
         <li key={calendar.id} className="rounded-lg hover:bg-[var(--s2)]">
-          <label className="flex min-w-0 cursor-pointer items-center gap-3 px-3 py-1.5 text-[13px] text-[var(--ink2)]">
+          {/* relative: holds the hidden checkbox here; loose, it stretches the page and a click jumps to it. */}
+          <label className="relative flex min-w-0 cursor-pointer items-center gap-3 px-3 py-1.5 text-[13px] text-[var(--ink2)]">
             <input
               type="checkbox"
               className="peer sr-only"
