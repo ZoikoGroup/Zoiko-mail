@@ -40,6 +40,7 @@ import {
   getMyMailbox,
   snoozeMessage,
   listSharedInboxes,
+  suggestRecipients,
 } from "./mail-api";
 
 /**
@@ -206,6 +207,30 @@ export function useMyMailbox() {
     queryKey: ["mail", "mailbox"],
     queryFn: getMyMailbox,
     staleTime: 30_000,
+  });
+}
+
+/**
+ * To/Cc/Bcc autocomplete from the person's own mail. Under the "mail" key,
+ * so sending a message — which invalidates "mail" — makes the address just
+ * written to suggestible straight away. The previous answer stays on screen
+ * while the next one loads, so the list does not flicker on each keystroke.
+ */
+/**
+ * Suggestions for what is typed in To, Cc or Bcc. `isPlaceholderData` is true
+ * while the list shown is the answer for an earlier, shorter prefix.
+ */
+export function useRecipientSuggestions(q: string) {
+  const term = q.trim().toLowerCase();
+  return useQuery({
+    queryKey: ["mail", "recipient-suggestions", term],
+    queryFn: () => suggestRecipients(term),
+    enabled: term.length >= 1,
+    staleTime: 30_000,
+    placeholderData: (previous, previousQuery) =>
+      // Keep the last list only while the person is narrowing the same word;
+      // a list for "jo" is still a fair guess for "joh", not for "ma".
+      previousQuery && term.startsWith(String(previousQuery.queryKey[2] ?? "")) ? previous : undefined,
   });
 }
 

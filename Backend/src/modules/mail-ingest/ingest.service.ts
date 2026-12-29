@@ -11,6 +11,8 @@ import { auditService } from "../audit/audit.service.js";
 import { participantService } from "../participant/participant.service.js";
 import { normalizeSubject, uniqueParticipants } from "../message/message.utils.js";
 import { attachmentStorage } from "../mail/attachment.storage.js";
+import { checkAttachmentType } from "../mail/attachment-types.js";
+import { inboundAttachmentThreat } from "../mail/attachment-inspection.js";
 
 /**
  * Receiving mail from the internet — decision D1, the ingest core
@@ -218,13 +220,34 @@ export class IngestService {
     if (existing) return this.placeExisting(tenantId, group, existing.id);
 
     // Files first: they are outside the transaction, and removed again if it fails.
-    const saved: Array<{ fileName: string; contentType: string; sizeBytes: number; storageKey: string }> = [];
+    const saved: Array<{
+      fileName: string;
+      contentType: string;
+      sizeBytes: number;
+      storageKey: string;
+      scanStatus?: "BLOCKED";
+      threatCategory?: string;
+    }> = [];
     for (const attachment of parsed.attachments ?? []) {
+      const fileName = attachment.filename || "attachment";
+      const reported = attachment.contentType || "application/octet-stream";
+      // Stored as what the file is, when its name says and the sender's label
+      // agrees (or says nothing), so a ZIP labelled octet-stream downloads as
+      // a ZIP. Otherwise the sender's label stands.
+      const typed = checkAttachmentType(fileName, reported);
+      // Mail from outside is delivered whatever it carries, but an attachment
+      // that is a program, or an archive holding something harmful, is kept
+      // blocked: stored as evidence, never served.
+      const threat = await inboundAttachmentThreat(fileName, attachment.content);
+      if (threat) {
+        logger.warn({ tenantId, check: threat.code, size: attachment.content.length }, "Inbound attachment blocked");
+      }
       saved.push({
-        fileName: attachment.filename || "attachment",
-        contentType: attachment.contentType || "application/octet-stream",
+        fileName,
+        contentType: typed.ok ? typed.contentType : reported,
         sizeBytes: attachment.size ?? attachment.content.length,
         storageKey: await attachmentStorage.save(attachment.content),
+        ...(threat ? { scanStatus: "BLOCKED" as const, threatCategory: threat.code } : {}),
       });
     }
 

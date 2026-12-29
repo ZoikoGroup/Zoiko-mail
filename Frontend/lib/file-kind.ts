@@ -12,9 +12,10 @@ export type FileCategory = "image" | "pdf" | "video" | "audio" | "text" | "docum
 /**
  * How a file is previewed. Images, PDF, media and text the browser shows
  * itself; a .docx is drawn in the page (docx-preview); a legacy .doc has its
- * text read by the server. Everything else is described and downloaded.
+ * text read by the server, and a .zip is listed by the server — the files it
+ * holds, without unpacking them. Everything else is described and downloaded.
  */
-export type PreviewMode = "image" | "pdf" | "video" | "audio" | "text" | "docx" | "doc";
+export type PreviewMode = "image" | "pdf" | "video" | "audio" | "text" | "docx" | "doc" | "archive";
 
 export interface FileKind {
   /** Short label: PDF, DOCX, PNG… */
@@ -93,7 +94,9 @@ export function fileKind(fileName: string, contentType: string): FileKind {
         ? "docx"
         : extension === "doc"
           ? "doc"
-          : null;
+          : extension === "zip"
+            ? "archive"
+            : null;
   return { ...resolved, preview, previewable: preview !== null };
 }
 

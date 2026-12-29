@@ -1201,7 +1201,15 @@ export const openApiDocument = {
             },
           },
         },
-        responses: { "201": ok("Attachment uploaded"), "413": { description: "File or mailbox quota exceeded" }, "415": { description: "File type not allowed" } },
+        responses: {
+          "201": ok("Attachment uploaded"),
+          "413": { description: "File over the size limit (code VALIDATION_ERROR, details.maxBytes), or no room left in the mailbox (code VALIDATION_ERROR, details.reason MAILBOX_STORAGE_FULL) — the file is fine; space must be freed" },
+          "415": { description: "File type not allowed" },
+          "422": {
+            description:
+              "The file is empty (code VALIDATION_ERROR), or its content was refused (code ATTACHMENT_BLOCKED): a program under any name, or a ZIP (by name or by its bytes) that is not really one or is damaged, unpacks to more than it declares or to too much, has entries that share data or that its directory doesn't list, has unsafe paths or links, holds a program or a file type that runs code under any name Windows would write, or uses a compression method that can't be checked. details.check names the check and details.entry the file inside the archive.",
+          },
+        },
       },
     },
     "/api/v1/mail/{messageId}/attachments/{attachmentId}": {
@@ -1211,7 +1219,29 @@ export const openApiDocument = {
           { name: "messageId", in: "path", required: true, schema: { type: "string", format: "uuid" } },
           { name: "attachmentId", in: "path", required: true, schema: { type: "string", format: "uuid" } },
         ],
-        responses: { "200": { description: "Attachment bytes" }, "404": { $ref: "#/components/responses/NotFound" } },
+        responses: {
+          "200": { description: "Attachment bytes" },
+          "403": { description: "Code ATTACHMENT_BLOCKED: the file is blocked (scanStatus BLOCKED, or a stored archive that fails the content checks when opened, which marks it BLOCKED); details.check names the check. Code FORBIDDEN: its message is quarantined and the caller is not its author, or the caller lacks access to the mailbox" },
+          "404": { $ref: "#/components/responses/NotFound" },
+        },
+      },
+    },
+    "/api/v1/mail/recipient-suggestions": {
+      get: {
+        tags: ["Mail"],
+        summary: "To/Cc/Bcc autocomplete from the caller's own mail",
+        description:
+          "Addresses from the caller's own mailbox in this workspace — the newest 10,000 placements in each of Inbox, Sent and Archive; not drafts, Trash, Spam or Quarantine, nor mail with a phishing or malware verdict wherever it sits — each once, ranked by a match at the start of the address, domain or a word of a name, then how many messages the caller wrote to them, then how many involve them, then recency (a received message's date never later than its arrival). Control characters in q are dropped. q matches the address, a name it sent mail under, the caller's own contact name, or a colleague's directory name; names only narrow addresses already in the caller's history. A Bcc recipient counts only on messages the caller wrote. The caller's own addresses (sign-in, mailbox, aliases, connected accounts) and machine senders are left out. An account with no mail gets an empty list.",
+        operationId: "suggestRecipients", security: bearer,
+        parameters: [
+          { name: "q", in: "query", required: true, description: "Trimmed first; then 1–100 characters. % _ and \\ match literally.", schema: { type: "string", minLength: 1, maxLength: 100 } },
+          { name: "limit", in: "query", required: false, schema: { type: "integer", minimum: 1, maximum: 20, default: 8 } },
+        ],
+        responses: {
+          "200": ok("Suggestions returned: [{ email, name, timesSeen, timesWritten, lastSeenAt }]"),
+          "400": { $ref: "#/components/responses/ValidationError" },
+          "401": { $ref: "#/components/responses/Unauthorized" },
+        },
       },
     },
     "/api/v1/mail/{messageId}/delivery-events": {

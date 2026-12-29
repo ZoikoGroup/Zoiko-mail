@@ -38,6 +38,44 @@ export function attachmentProblem(file: File): string | null {
 }
 
 /**
+ * Why a .zip can't be attached, judged from its first bytes, or null when it
+ * starts like a ZIP. Catches a renamed file (a program called invoice.zip) or
+ * a damaged download before it is uploaded. Opening the archive, and checking
+ * what is inside it, is the server's job: it reads the whole file.
+ */
+export async function zipSignatureProblem(file: File): Promise<string | null> {
+  if (!/\.zip$/i.test(file.name) || file.size === 0) return null;
+  const head = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+  // "PK\x03\x04" begins every ZIP with files in it; "PK\x05\x06" is an empty one.
+  const isZip = head[0] === 0x50 && head[1] === 0x4b && ((head[2] === 0x03 && head[3] === 0x04) || (head[2] === 0x05 && head[3] === 0x06));
+  if (isZip) return null;
+  if (head[0] === 0x50 && head[1] === 0x4b && head[2] === 0x07 && head[3] === 0x08) {
+    return `${file.name} is one part of a split archive, which can't be attached. Zip the files again as a single archive.`;
+  }
+  return `${file.name} isn't a ZIP archive — it may be damaged, or a different kind of file renamed to .zip.`;
+}
+
+/**
+ * Whether an upload failed because the mailbox has no room left. That is
+ * not the file's fault: it stays on the message until space is freed or the
+ * person removes it. (The other 413, a file over the size limit, is.)
+ */
+export function isStorageFull(error: unknown): error is ApiError {
+  if (!(error instanceof ApiError) || error.status !== 413) return false;
+  const details = error.details;
+  return !Array.isArray(details) && details?.reason === "MAILBOX_STORAGE_FULL";
+}
+
+/**
+ * Whether the server refused an upload because of the file itself — its
+ * type, size or contents — rather than failing. Trying again won't help;
+ * the file has to be removed or replaced.
+ */
+export function isFileRefusal(error: unknown): error is ApiError {
+  return error instanceof ApiError && [400, 413, 415, 422].includes(error.status) && !isStorageFull(error);
+}
+
+/**
  * Whether a failed request may have done its work anyway, or failed only
  * for a moment — so trying again with the same Idempotency-Key is right: the
  * server either does it now or replays the answer it already gave. A clear

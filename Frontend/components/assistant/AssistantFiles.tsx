@@ -61,8 +61,8 @@ export function sentImagePreviewItem(a: AssistantAttachment): PreviewItem {
     contentType: a.contentType,
     sizeBytes: a.sizeBytes,
     load: () => loadAssistantImage(a.id),
-    loadDocText: async () => {
-      throw new Error("No text preview for images");
+    loadServerPreview: async () => {
+      throw new Error("No server preview for images");
     },
     download: () => {
       void loadAssistantImage(a.id).then((blob) => {

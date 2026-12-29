@@ -489,7 +489,13 @@ export class ContactService {
       select: {
         createdAt: true,
         message: {
-          select: { fromAddress: true, fromName: true, sentAt: true, recipients: { select: { email: true } } },
+          select: {
+            fromAddress: true,
+            fromName: true,
+            sentAt: true,
+            authorUserId: true,
+            recipients: { select: { email: true, type: true } },
+          },
         },
       },
       orderBy: { createdAt: "desc" },
@@ -513,7 +519,14 @@ export class ContactService {
     for (const placement of placements) {
       const at = placement.message.sentAt ?? placement.createdAt;
       note(placement.message.fromAddress, placement.message.fromName?.trim() || null, at);
-      for (const recipient of placement.message.recipients) note(recipient.email, null, at);
+      // A message delivered internally is one row shared by every recipient,
+      // Bcc list included. Only its author may see who was on that list, so
+      // a Bcc address on someone else's message is not the caller's to learn.
+      const authored = placement.message.authorUserId === context.userId;
+      for (const recipient of placement.message.recipients) {
+        if (recipient.type === "BCC" && !authored) continue;
+        note(recipient.email, null, at);
+      }
     }
 
     const term = q.trim().toLowerCase();
@@ -537,9 +550,13 @@ export class ContactService {
               mailboxId,
               folder: { notIn: ["DRAFTS", "SPAM", "QUARANTINE"] },
               message: {
+                // Bcc counts only on the caller's own messages: listing someone
+                // else's message here because this address was on its hidden
+                // Bcc list would reveal that list.
                 OR: [
                   { fromAddress: { equals: email, mode: "insensitive" } },
-                  { recipients: { some: { email: { equals: email, mode: "insensitive" } } } },
+                  { recipients: { some: { email: { equals: email, mode: "insensitive" }, type: { not: "BCC" } } } },
+                  { authorUserId: context.userId, recipients: { some: { email: { equals: email, mode: "insensitive" } } } },
                 ],
               },
             },

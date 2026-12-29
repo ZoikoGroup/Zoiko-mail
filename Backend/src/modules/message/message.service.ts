@@ -16,7 +16,7 @@ const messageInclude = {
   author: { select: { id: true, email: true, displayName: true } },
   recipients: { orderBy: [{ type: "asc" as const }, { email: "asc" as const }] },
   attachments: {
-    select: { id: true, fileName: true, contentType: true, sizeBytes: true, createdAt: true },
+    select: { id: true, fileName: true, contentType: true, sizeBytes: true, createdAt: true, scanStatus: true, threatCategory: true },
   },
 } satisfies Prisma.EmailMessageInclude;
 
