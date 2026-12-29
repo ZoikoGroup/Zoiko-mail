@@ -338,7 +338,9 @@ describe("Member access on the Member login", () => {
       .expect(200);
     expect(forced.body.data.state).toBe("WORKSPACE_SELECTION");
     expect((forced.body.data.workspaces as Array<{ id: string }>).map((w) => w.id)).not.toContain(excluded.tenantId);
-    expect(await prisma.refreshToken.count({ where: { tenantId: excluded.tenantId } })).toBe(0);
+    // This person's sessions only: the workspace's owner has their own there.
+    const openedIn = (tenantId: string) => prisma.refreshToken.count({ where: { tenantId, user: { email: member.email } } });
+    expect(await openedIn(excluded.tenantId)).toBe(0);
 
     const picked = await request(app)
       .post("/api/v1/auth/select-workspace")
@@ -347,6 +349,8 @@ describe("Member access on the Member login", () => {
     expect(picked.body.data.state).toBe("SIGNED_IN");
     expect(picked.body.data.session.workspace).toBe("MEMBER");
     expect(picked.body.data.session.tenant.id).toBe(allowed.tenantId);
+    expect(await openedIn(allowed.tenantId)).toBe(1);
+    expect(await openedIn(excluded.tenantId)).toBe(0);
   });
 
   it("ends a Member session when Member is unticked, refuses to refresh it, and leaves the console open", async () => {
@@ -399,18 +403,33 @@ describe("Member access on the Member login", () => {
     return pending.body.data.pendingToken as string;
   }
 
-  it("accepts an invitation from the Member login but withholds the session when the mailbox excludes Member", async () => {
+  /** A mailbox for the invited seat that an admin assigned to Support only, not Member. */
+  async function supportOnlyMailbox(owner: Awaited<ReturnType<typeof ownerOf>>, membershipId: string) {
+    await prisma.mailbox.create({
+      data: { tenantId: owner.tenantId, membershipId, address: `${unique("mbx")}@zoiko.test`, workspaces: ["SUPPORT"] },
+    });
+  }
+
+  it("refuses an invitee whose mailbox excludes Member, and leaves the invitation open", async () => {
+    const owner = await ownerOf("ma-invite-refused");
+    const invited = await invitation(owner, "MEMBER");
+    await supportOnlyMailbox(owner, invited.membershipId);
+
+    await refusedAtMemberLogin(invited.email, "no_member_access");
+    const membership = await prisma.tenantMembership.findUniqueOrThrow({
+      where: { id: invited.membershipId },
+      select: { status: true },
+    });
+    expect(membership.status).toBe("INVITED");
+  });
+
+  it("accepts an invitation from the Member login but withholds the session when Member was removed meanwhile", async () => {
     const owner = await ownerOf("ma-join-refused");
     const invited = await invitation(owner, "MEMBER");
-    await prisma.mailbox.create({
-      data: {
-        tenantId: owner.tenantId,
-        membershipId: invited.membershipId,
-        address: `${unique("mbx")}@zoiko.test`,
-        workspaces: ["SUPPORT"],
-      },
-    });
+    // The sign-in offers the invitation; an admin then gives the seat a
+    // mailbox without Member before the invitee accepts.
     const pendingToken = await pendingInvitation(invited.email);
+    await supportOnlyMailbox(owner, invited.membershipId);
 
     const refused = await request(app)
       .post("/api/v1/auth/join-workspace")
