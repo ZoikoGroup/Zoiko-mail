@@ -34,6 +34,15 @@ const PLATFORM_KEY = "zoiko.platform_token";
 
 type Scope = "OWNER" | "ADMIN" | "MEMBER" | "SUPPORT";
 
+/** Each page opens its own workspaces only, so a member starts at /login. */
+const signInFor = (scope: Scope) => (scope === "MEMBER" ? MEMBER_SIGN_IN : CONSOLE_SIGN_IN);
+
+/**
+ * The whole path. A bare /\/admin$/ also matches /login/admin, so a test
+ * waiting for the admin console would be satisfied by its sign-in page.
+ */
+const at = (path: string) => new RegExp(`//[^/]+${path}$`);
+
 const HOME: Record<Scope, string> = {
   OWNER: "/owner",
   ADMIN: "/admin",
@@ -148,11 +157,11 @@ async function settlesOn(page: Page, path: string) {
   // cold route in dev takes tens of seconds on its own. The second assertion
   // below keeps the default budget, because by then the page is warm and a
   // late bounce is exactly what it is looking for.
-  await expect(page).toHaveURL(new RegExp(`${path}$`), { timeout: 60_000 });
+  await expect(page).toHaveURL(at(path), { timeout: 60_000 });
   // A guard that bounces a moment later passes a URL assertion taken
   // immediately, which is how the create-workspace bounce stayed hidden.
   await page.waitForTimeout(2500);
-  await expect(page).toHaveURL(new RegExp(`${path}$`));
+  await expect(page).toHaveURL(at(path));
 }
 
 /**
@@ -169,7 +178,7 @@ async function settlesOn(page: Page, path: string) {
  * with no sign-in in progress to the Member sign-in.
  */
 async function expectSentToLogin(page: Page, signInPage: string = MEMBER_SIGN_IN) {
-  await expect(page).toHaveURL(new RegExp(`${signInPage}$`), { timeout: 60_000 });
+  await expect(page).toHaveURL(at(signInPage), { timeout: 60_000 });
 }
 
 /** Signs in for one workspace, then navigates to another workspace's URL. */
@@ -177,9 +186,9 @@ async function signInThenVisit(page: Page, scope: Scope, target: string) {
   await stubSessionReads(page, scope);
   await stubLogin(page, signedIn(scope));
 
-  await page.goto(CONSOLE_SIGN_IN);
+  await page.goto(signInFor(scope));
   await signIn(page);
-  await expect(page).toHaveURL(new RegExp(`${HOME[scope]}$`));
+  await expect(page).toHaveURL(at(HOME[scope]), { timeout: 60_000 });
 
   await page.goto(target);
 }
@@ -190,7 +199,7 @@ test.describe("a sign-in lands in the workspace it was opened for", () => {
       await stubSessionReads(page, workspace);
       await stubLogin(page, signedIn(workspace));
 
-      await page.goto(CONSOLE_SIGN_IN);
+      await page.goto(signInFor(workspace));
       await signIn(page);
 
       await settlesOn(page, HOME[workspace]);
@@ -218,7 +227,7 @@ test.describe("a session cannot be carried into another workspace", () => {
     // localhost:3000/owner, and the owner console rendered.
     await signInThenVisit(page, "ADMIN", "/owner");
 
-    await expectSentToLogin(page);
+    await expectSentToLogin(page, CONSOLE_SIGN_IN);
     await expect(page.getByText(/needs its own sign-in/i)).toBeVisible();
   });
 
@@ -226,7 +235,7 @@ test.describe("a session cannot be carried into another workspace", () => {
     // Seniority is not the question. An owner outranks an admin and still has
     // to sign in for the admin console.
     await signInThenVisit(page, "OWNER", "/admin");
-    await expectSentToLogin(page);
+    await expectSentToLogin(page, CONSOLE_SIGN_IN);
   });
 
   test("an admin session typing /inbox is sent back to sign in", async ({ page }) => {
@@ -236,22 +245,22 @@ test.describe("a session cannot be carried into another workspace", () => {
 
   test("a member session typing /admin is sent back to sign in", async ({ page }) => {
     await signInThenVisit(page, "MEMBER", "/admin");
-    await expectSentToLogin(page);
+    await expectSentToLogin(page, CONSOLE_SIGN_IN);
   });
 
   test("a member session typing /owner is sent back to sign in", async ({ page }) => {
     await signInThenVisit(page, "MEMBER", "/owner");
-    await expectSentToLogin(page);
+    await expectSentToLogin(page, CONSOLE_SIGN_IN);
   });
 
   test("the discarded session cannot be walked back into", async ({ page }) => {
     await signInThenVisit(page, "ADMIN", "/owner");
-    await expectSentToLogin(page);
+    await expectSentToLogin(page, CONSOLE_SIGN_IN);
 
     // The tokens were destroyed, not merely navigated away from, so returning
     // to the workspace that did match starts at the login form again.
     await page.goto("/admin");
-    await expectSentToLogin(page);
+    await expectSentToLogin(page, CONSOLE_SIGN_IN);
   });
 });
 
@@ -371,7 +380,7 @@ test.describe("a session ended elsewhere returns to sign-in and says why", () =>
 
     await page.goto(CONSOLE_SIGN_IN);
     await signIn(page);
-    await expect(page).toHaveURL(/\/admin$/);
+    await expect(page).toHaveURL(at("/admin"), { timeout: 60_000 });
 
     // Signing into another workspace moves the claim, and every tenant-scoped
     // read then refuses.
@@ -587,16 +596,14 @@ test.describe("an invited account lands in the workspace it was invited to", () 
       await stubSessionReads(page, role);
       await stubInvitedSignUp(page, role);
 
-      await page.goto(CONSOLE_SIGN_IN);
-      await page.getByRole("button", { name: "Create one" }).click();
+      await page.goto(signInFor(role));
+      await page.getByRole("button", { name: "Register", exact: true }).click();
 
-      await page.getByPlaceholder("John Doe").fill("Someone");
-      await page.getByPlaceholder("john@example.com").fill("someone@zoiko.test");
-      await page.getByPlaceholder("Create password").fill("Password123!");
-      await page.getByPlaceholder("Confirm password").fill("Password123!");
-      // exact: the Google button renders as "Continue with Google" once its
-      // iframe loads, and collides with this one when it wins the race.
-      await page.getByRole("button", { name: "Continue", exact: true }).click();
+      await page.getByLabel("Full name", { exact: true }).fill("Someone");
+      await page.getByLabel("Email address", { exact: true }).fill("someone@zoiko.test");
+      await page.getByLabel("Password", { exact: true }).fill("Password123!");
+      await page.getByLabel("Confirm password", { exact: true }).fill("Password123!");
+      await page.getByRole("button", { name: "Create account", exact: true }).click();
 
       // Six single-character boxes rather than one field.
       const digits = page.locator('input[maxlength="1"]');
@@ -687,7 +694,7 @@ test.describe("accepting an invitation from the sign-in flow", () => {
         },
       });
 
-      await page.goto(CONSOLE_SIGN_IN);
+      await page.goto(signInFor(role));
       await signIn(page);
       await expect(page).toHaveURL(/\/auth-status/, { timeout: 60_000 });
 
@@ -704,6 +711,20 @@ test.describe("accepting an invitation from the sign-in flow", () => {
       });
     });
   }
+
+  test("a member invitee accepting from the admin page is told which page to use", async ({ page }) => {
+    await stubSessionReads(page, "MEMBER");
+    const session = { ...signedIn("MEMBER").data.session };
+    await stubInvitationPending(page, "MEMBER", { state: "SIGNED_IN", session });
+
+    await page.goto(CONSOLE_SIGN_IN);
+    await signIn(page);
+    await expect(page).toHaveURL(/\/auth-status/, { timeout: 60_000 });
+    await page.getByRole("button", { name: "Accept" }).click();
+
+    await expect(page.getByText(/use the Member sign-in page instead/)).toBeVisible();
+    expect(await page.evaluate((key) => localStorage.getItem(key), ACCESS_KEY)).toBeNull();
+  });
 
   test("an admin invitee sent to enrol a second factor gets the challenge, not the member workspace", async ({
     page,

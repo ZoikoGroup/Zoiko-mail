@@ -95,6 +95,9 @@ function storedTokens(page: Page) {
   }));
 }
 
+/** The form's own message: other alerts can be on the page, such as a provider that is not set up. */
+const refusal = (page: Page, text: RegExp) => page.getByRole("alert").filter({ hasText: text });
+
 const NO_TOKENS = { access: null, refresh: null, platform: null };
 
 test.describe("the Member sign-in page (/login)", () => {
@@ -114,7 +117,8 @@ test.describe("the Member sign-in page (/login)", () => {
     await expect(page.getByRole("tab", { name: "Reset Password" })).toBeVisible();
 
     // Google and Microsoft stay, and ask for the Member workspace like the password does.
-    await expect(page.getByText("Continue with Google").first()).toBeVisible();
+    // Without a Google client id, as on a test build, the page says so instead.
+    await expect(page.getByText(/^(Continue with Google|Google sign-in is not configured\.)$/).first()).toBeVisible();
     await expect(page.getByRole("button", { name: "Continue with Microsoft" })).toBeVisible();
 
     await expect(page.getByRole("link", { name: CONSOLE_LINK })).toHaveAttribute("href", "/login/admin");
@@ -154,7 +158,7 @@ test.describe("the Member sign-in page (/login)", () => {
     await page.goto("/login");
     await fillAndSubmit(page);
 
-    await expect(page.getByRole("alert")).toContainText("doesn't have access to the Member workspace", { timeout: 60_000 });
+    await expect(refusal(page, /doesn.t have access to the Member workspace/)).toBeVisible({ timeout: 60_000 });
     expect(bodies).toHaveLength(1);
     expect(bodies[0]).toMatchObject({ workspace: "MEMBER" });
     await expect(page).toHaveURL(/\/login$/);
@@ -171,7 +175,7 @@ test.describe("the Member sign-in page (/login)", () => {
       await page.goto("/login");
       await fillAndSubmit(page);
 
-      await expect(page.getByRole("alert")).toContainText(/doesn.t have access to the Member workspace/, { timeout: 60_000 });
+      await expect(refusal(page, /doesn.t have access to the Member workspace/)).toBeVisible({ timeout: 60_000 });
       await expect(page).toHaveURL(/\/login$/);
       expect(await storedTokens(page)).toEqual(NO_TOKENS);
       await expect.poll(() => revoked).toEqual([{ refreshToken: "stub-refresh-token" }]);
@@ -186,7 +190,7 @@ test.describe("the Member sign-in page (/login)", () => {
     await page.goto("/login");
     await fillAndSubmit(page, "jordan@zoikosupport.test");
 
-    await expect(page.getByRole("alert")).toContainText(/Zoiko staff accounts can.t sign in to the Member workspace/, { timeout: 60_000 });
+    await expect(refusal(page, /Zoiko staff accounts can.t sign in to the Member workspace/)).toBeVisible({ timeout: 60_000 });
     await expect(page).toHaveURL(/\/login$/);
     expect(await storedTokens(page)).toEqual(NO_TOKENS);
   });
@@ -272,9 +276,11 @@ test.describe("the console sign-in page (/login/admin)", () => {
     await expect(page.getByRole("heading", { name: "Create your account" })).toBeVisible();
     await expect(page.getByRole("tab", { name: "Register" })).toHaveAttribute("aria-selected", "true");
     await expect(page).toHaveURL(/\/login$/);
-    for (const label of ["Full name", "Email address", "Workspace name (optional)", "Password", "Confirm password"]) {
+    for (const label of ["Full name", "Email address", "Password", "Confirm password"]) {
       await expect(page.getByLabel(label, { exact: true })).toBeVisible();
     }
+    // Only the admin page creates workspaces, so only it asks for a name.
+    await expect(page.getByLabel("Workspace name (optional)", { exact: true })).toHaveCount(0);
 
     await page.getByRole("button", { name: "Log in", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Welcome back!" })).toBeVisible();
@@ -288,9 +294,11 @@ test.describe("the console sign-in page (/login/admin)", () => {
       await page.goto(path);
       await expect(page.getByRole("tab", { name: "Register" })).toHaveAttribute("aria-selected", "true", { timeout: 60_000 });
     }
+    // The admin page is the one that creates a workspace.
+    await expect(page.getByLabel("Workspace name (optional)", { exact: true })).toBeVisible();
   });
 
-  test("asks for no particular workspace and opens the console the session is for", async ({ page }) => {
+  test("asks for a console and opens the one the session is for", async ({ page }) => {
     await page.route(`${API}/**`, (route) => route.fulfill(json({ items: [], count: 0 })));
     const bodies = await captureLogin(page, () => json(signedIn("ADMIN")));
     await page.route(`${API}/auth/me`, (route) =>
@@ -312,10 +320,9 @@ test.describe("the console sign-in page (/login/admin)", () => {
     await page.goto("/login/admin");
     await fillAndSubmit(page);
 
-    await expect(page).toHaveURL(/\/admin$/, { timeout: 60_000 });
+    await expect(page).toHaveURL(/\/\/[^/]+\/admin$/, { timeout: 60_000 });
     expect(bodies).toHaveLength(1);
-    expect(bodies[0]).toMatchObject({ email: "sam@acme.test" });
-    expect(bodies[0]!.workspace).toBeUndefined();
+    expect(bodies[0]).toMatchObject({ email: "sam@acme.test", workspace: "CONSOLE" });
   });
 
   test("a console removed by an admin signs the session out with the reason", async ({ page }) => {

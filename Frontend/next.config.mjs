@@ -10,7 +10,61 @@ const nextConfig = {
   experimental: {
     optimizePackageImports: ["lucide-react", "react-icons", "recharts"],
   },
+  /**
+   * The public assistant's frame (public/alet-widget.js) may be shown only by
+   * the websites listed here. Read when the app is built, so changing the
+   * list needs a new build. Everything else keeps the headers it had.
+   */
+  async headers() {
+    return [
+      {
+        source: "/alet/embed",
+        headers: [
+          { key: "Content-Security-Policy", value: framePolicy() },
+          { key: "Referrer-Policy", value: "no-referrer" },
+          { key: "X-Content-Type-Options", value: "nosniff" },
+        ],
+      },
+    ];
+  },
 };
+
+/** What the chat's own page may load and talk to: itself and its API. */
+function framePolicy() {
+  const dev = process.env.NODE_ENV !== "production";
+  const api = new URL(process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:5000/api/v1").origin;
+  return [
+    `frame-ancestors ${["'self'", ...embedOrigins()].join(" ")}`,
+    "default-src 'self'",
+    // Next.js starts the page with inline scripts.
+    `script-src 'self' 'unsafe-inline'${dev ? " 'unsafe-eval'" : ""}`,
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data:",
+    "font-src 'self' data:",
+    `connect-src 'self' ${api}${dev ? " ws:" : ""}`,
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'none'",
+  ].join("; ");
+}
+
+/** ALET_EMBED_ORIGINS=https://www.example.com,https://example.com */
+function embedOrigins() {
+  return (process.env.ALET_EMBED_ORIGINS ?? "")
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean)
+    .map((value) => {
+      const url = new URL(value);
+      const local = ["localhost", "127.0.0.1"].includes(url.hostname);
+      if (url.origin !== value || (url.protocol !== "https:" && !local)) {
+        throw new Error(`ALET_EMBED_ORIGINS: "${value}" must be an https address with no path`);
+      }
+      return url.origin;
+    });
+}
+
+export default nextConfig;
 
 /**
  * Security headers are configuration, not application code, so they live

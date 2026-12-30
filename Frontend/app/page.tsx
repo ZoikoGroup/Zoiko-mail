@@ -1,7 +1,7 @@
 "use client";
 
 import { SHOW_COMING_SOON } from "@/lib/feature-flags";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
@@ -12,21 +12,23 @@ import { isLoggedIn, clearTokens } from "@/lib/auth-storage";
 import type { MeResponse } from "@/lib/auth-api";
 import { MEMBER_NAV, sectionsFor } from "@/lib/nav";
 import { signInPath } from "@/lib/member-sign-in";
+import { BrandLoader } from "@/components/ui/BrandLoader";
+import { WelcomePage } from "@/components/welcome/WelcomePage";
 
-export default function DashboardPage() {
+/** Visitors get the welcome page; somebody signed in gets their dashboard. */
+export default function HomePage() {
+  // Only the browser knows, so neither is shown until it has been asked.
+  const [signedIn, setSignedIn] = useState<boolean | null>(null);
+  useEffect(() => setSignedIn(isLoggedIn()), []);
+  if (signedIn === null) return <BrandLoader variant="screen" />;
+  return signedIn ? <Dashboard /> : <WelcomePage />;
+}
+
+function Dashboard() {
   const router = useRouter();
   const { data, isError, error } = useMe();
   const me = data as MeResponse | undefined;
   const { data: actions = [], isPending: actionsPending } = useActions();
-
-  useEffect(() => {
-    const checkAuth = () => {
-      if (!isLoggedIn()) {
-        router.replace(signInPath());
-      }
-    };
-    checkAuth();
-  }, [router]);
 
   useEffect(() => {
     if (isError) {
