@@ -27,6 +27,9 @@ const server = app.listen(PORT, () => {
 
 let schedulerRunning = false;
 import { sseManager } from "./common/sse/sse.manager.js";
+import { guestSessions } from "./modules/public-alet/public-alet.sessions.js";
+import { updateSearchIndexSoon } from "./modules/public-alet/public-alet.index.js";
+import { publicAletSubmissions } from "./modules/public-alet/public-alet.submissions.js";
 
 // Heartbeat ping every 30s to keep SSE connections alive
 const sseHeartbeat = setInterval(() => sseManager.ping(), 30_000);
@@ -217,6 +220,20 @@ const mailboxCleanup = setInterval(() => {
 }, env.MAIL_CLEANUP_INTERVAL_MS);
 mailboxCleanup.unref();
 
+// ─── Public Alet guest sessions ─────────────────────────────────────────────
+//
+// An expired session already opens nothing. This deletes its row, so nothing
+// about a visit outlasts the period that was set.
+
+const aletSessionCleanup = setInterval(() => {
+  void guestSessions.deleteExpired().catch((error: unknown) => logger.error({ error }, "Guest session cleanup failed"));
+  void publicAletSubmissions.deleteOld().catch((error: unknown) => logger.error({ error }, "Public chatbot request cleanup failed"));
+  if (env.PUBLIC_ALET_ENABLED) updateSearchIndexSoon();
+}, 60_000);
+aletSessionCleanup.unref();
+// Loads the search model now, so that the first visitor does not wait for it.
+if (env.PUBLIC_ALET_ENABLED) updateSearchIndexSoon();
+
 // ─── Custom-domain DNS synchronization ──────────────────────────────────────
 //
 // Reconciles, publishes and verifies every domain whose next check is due,
@@ -377,6 +394,7 @@ async function shutdown(signal: string): Promise<void> {
   clearInterval(complianceSweep);
   clearInterval(providerSync);
   clearInterval(domainSync);
+  clearInterval(aletSessionCleanup);
   clearInterval(gmailCatchUp);
   clearInterval(microsoftRenew);
   clearInterval(microsoftCatchUp);

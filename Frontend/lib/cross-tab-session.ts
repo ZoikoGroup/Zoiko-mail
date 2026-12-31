@@ -50,6 +50,9 @@ const ACCOUNT_PAGES = [
   "/reset-password",
   "/terms",
   "/privacy",
+  // The public assistant inside another website's frame: signing in elsewhere
+  // must not turn that frame into the app.
+  "/alet/embed",
 ];
 
 function onAccountPage(pathname: string): boolean {

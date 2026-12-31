@@ -3111,3 +3111,225 @@ enum AssistantRole {
   USER
   ASSISTANT
 }
+
+// ── Public Alet: the anonymous visitor chatbot ───────────────────────────
+//
+// These tables deliberately have no relation to Tenant, AppUser or any mail
+// table: the public chatbot must not be able to reach customer data through
+// a join. Staff ids are recorded as plain values for the audit trail.
+
+/// One published thing the chatbot may say: a help guide or a trust claim.
+/// The key is stable and public; the words live in versions.
+model PublicAletContent {
+  id          String                     @id @default(uuid()) @db.Uuid
+  key         String                     @unique
+  kind        PublicAletContentKind
+  topic       String
+  displayRank Int                        @default(100) @map("display_rank")
+  createdAt   DateTime                   @default(now()) @map("created_at")
+  updatedAt   DateTime                   @updatedAt @map("updated_at")
+  versions    PublicAletContentVersion[]
+
+  @@index([kind, topic])
+  @@map("public_alet_content")
+}
+
+/// Wording is fixed once a version leaves DRAFT (enforced by a trigger):
+/// a change is a new version with its own approval.
+model PublicAletContentVersion {
+  id                String                  @id @default(uuid()) @db.Uuid
+  contentId         String                  @map("content_id") @db.Uuid
+  version           Int
+  locale            String                  @default("en-US")
+  title             String
+  summary           String
+  /// { paragraphs, steps, warning?, linkKeys, aliases } — plain text only.
+  body              Json
+  /// Title, summary, body and aliases flattened, for full-text search.
+  searchText        String                  @map("search_text")
+  /// Where the facts come from. Staff-only; never returned to a visitor.
+  evidence          String
+  /// The team or person responsible. Staff-only; needed before review.
+  owner             String?
+  /// A capability this depends on: hidden from visitors while that is off.
+  requires          String?
+  /// Set when withdrawn, if another item should be read instead.
+  replacementKey    String?                 @map("replacement_key")
+  status            PublicAletVersionStatus @default(DRAFT)
+  /// Null for wording imported by a script rather than written by a person.
+  createdByUserId   String?                 @map("created_by_user_id") @db.Uuid
+  submittedByUserId String?                 @map("submitted_by_user_id") @db.Uuid
+  approvedByUserId  String?                 @map("approved_by_user_id") @db.Uuid
+  approvedAt        DateTime?               @map("approved_at")
+  publishedAt       DateTime?               @map("published_at")
+  /// Expired content is hidden from visitors, not shown as current.
+  expiresAt         DateTime?               @map("expires_at")
+  withdrawnAt       DateTime?               @map("withdrawn_at")
+  withdrawalReason  String?                 @map("withdrawal_reason")
+  createdAt         DateTime                @default(now()) @map("created_at")
+  updatedAt         DateTime                @updatedAt @map("updated_at")
+  content           PublicAletContent       @relation(fields: [contentId], references: [id], onDelete: Restrict)
+
+  passages          PublicAletSearchPassage[]
+
+  @@unique([contentId, locale, version])
+  @@index([status, locale])
+  @@map("public_alet_content_versions")
+}
+
+/// The public chatbot's search index: published wording in short passages with
+/// their meaning as numbers. Triggers refuse anything unpublished and remove
+/// passages when their version is withdrawn or replaced. Can be rebuilt.
+model PublicAletSearchPassage {
+  id             String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  versionId      String                  @map("version_id") @db.Uuid
+  position       Int
+  text           String
+  embedding      Float[]                 @db.Real
+  embeddingModel String                  @map("embedding_model")
+  createdAt      DateTime                @default(now()) @map("created_at")
+  version        PublicAletContentVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+
+  @@unique([versionId, embeddingModel, position])
+  @@map("public_alet_search_passages")
+}
+
+/// Emergency switches that take effect without a restart: "chat" turns the
+/// whole chatbot off, "link:<key>" turns one destination off.
+model PublicAletSwitch {
+  key             String   @id
+  disabled        Boolean  @default(true)
+  reason          String
+  updatedByUserId String   @map("updated_by_user_id") @db.Uuid
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  @@map("public_alet_switches")
+}
+
+/// What staff did to public content. Append-only at the database. Holds no
+/// visitor data at all.
+model PublicAletAuditEvent {
+  id          String   @id @default(uuid()) @db.Uuid
+  eventType   String   @map("event_type")
+  contentKey  String?  @map("content_key")
+  version     Int?
+  actorUserId String?  @map("actor_user_id") @db.Uuid
+  reason      String?
+  requestId   String?  @map("request_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([contentKey, createdAt])
+  @@map("public_alet_audit_events")
+}
+
+/// One visitor's chat. Holds a hash of a random token and nothing about the
+/// person: no address, browser, account or workspace. Ending it deletes it.
+model PublicAletSession {
+  id        String             @id @default(uuid()) @db.Uuid
+  tokenHash String             @unique @map("token_hash")
+  locale    String
+  createdAt DateTime           @default(now()) @map("created_at")
+  expiresAt DateTime           @map("expires_at")
+  /// Put to the AI in this session, so one visitor cannot use it all.
+  questions Int                @default(0)
+  actions   PublicAletAction[]
+
+  @@index([expiresAt])
+  @@map("public_alet_sessions")
+}
+
+/// What a visitor has already submitted, so that sending it again returns the
+/// first receipt. The input is kept only as a keyed hash.
+model PublicAletAction {
+  id        String            @id @default(uuid()) @db.Uuid
+  sessionId String            @map("session_id") @db.Uuid
+  action    String
+  key       String            @db.Uuid
+  inputHash String            @map("input_hash")
+  receipt   Json
+  createdAt DateTime          @default(now()) @map("created_at")
+  session   PublicAletSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@unique([sessionId, key])
+  @@map("public_alet_actions")
+}
+
+/// What a visitor sent: a request, or a report about an answer. `details` is
+/// encrypted, and there is no link to the guest session it came from.
+model PublicAletSubmission {
+  id              String                     @id @default(uuid()) @db.Uuid
+  reference       String                     @unique
+  kind            PublicAletSubmissionKind
+  category        String
+  status          PublicAletSubmissionStatus @default(NEW)
+  /// 0 is looked at first.
+  priority        Int
+  /// Privacy requests and safety reports: super admins only.
+  restricted      Boolean
+  details         String
+  /// key@version of the published items a report is about.
+  contentRefs     String[]                   @default([]) @map("content_refs")
+  noticeVersion   String                     @map("notice_version")
+  /// Which wording and fields the visitor reviewed and agreed to.
+  formVersion     String                     @map("form_version")
+  marketingOptIn  Boolean                    @default(false) @map("marketing_opt_in")
+  createdAt       DateTime                   @default(now()) @map("created_at")
+  closedAt        DateTime?                  @map("closed_at")
+  outcome         String?
+  handledByUserId String?                    @map("handled_by_user_id") @db.Uuid
+
+  @@index([status, priority, createdAt])
+  @@map("public_alet_submissions")
+}
+
+/// A yes or no about a guide or answer. Holds nothing about who gave it.
+model PublicAletRating {
+  id          String   @id @default(uuid()) @db.Uuid
+  raterHash   String   @unique @map("rater_hash")
+  helpful     Boolean
+  writtenByAi Boolean  @map("written_by_ai")
+  contentRefs String[] @map("content_refs")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@map("public_alet_ratings")
+}
+
+/// How many questions went to the AI each day, for the spending limit.
+model PublicAletUsage {
+  day       String @id
+  questions Int    @default(0)
+
+  @@map("public_alet_usage")
+}
+
+enum PublicAletSubmissionKind {
+  SUPPORT
+  SECURITY
+  SALES
+  PRIVACY
+  REPORT
+}
+
+enum PublicAletSubmissionStatus {
+  NEW
+  IN_PROGRESS
+  CLOSED
+}
+
+enum PublicAletContentKind {
+  GUIDE
+  CLAIM
+  PLAN
+  CAPABILITY
+  NOTICE
+  HEALTH
+}
+
+enum PublicAletVersionStatus {
+  DRAFT
+  REVIEW
+  APPROVED
+  PUBLISHED
+  SUPERSEDED
+  WITHDRAWN
+}

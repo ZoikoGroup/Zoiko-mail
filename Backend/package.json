@@ -18,6 +18,9 @@
     "db:seed": "tsx prisma/seed.ts",
     "db:seed:compiled": "node dist/prisma/seed.js",
     "db:studio": "prisma studio",
+    "alet:import": "tsx scripts/import-public-alet-content.ts",
+    "alet:model": "node scripts/fetch-search-model.mjs",
+    "alet:eval": "tsx scripts/evaluate-public-alet.ts",
     "test": "vitest run",
     "test:stalwart-real": "node scripts/test-stalwart-real.mjs",
     "test:watch": "vitest"
@@ -28,6 +31,7 @@
   "dependencies": {
     "@azure/msal-node": "^6.0.0",
     "@google-cloud/secret-manager": "^7.1.0",
+    "@huggingface/transformers": "4.4.0",
     "@prisma/client": "^6.19.0",
     "@types/compression": "^1.8.1",
     "@types/swagger-jsdoc": "^6.0.4",

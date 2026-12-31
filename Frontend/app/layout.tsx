@@ -3,6 +3,7 @@ import "./globals.css";
 import { Providers } from "./providers";
 import { NavigationLoader } from "@/components/shell/NavigationLoader";
 import { Toaster } from "@/components/ui/Toast";
+import { PublicAletMount } from "@/components/public-alet/PublicAletMount";
 
 export const metadata: Metadata = {
   title: {
@@ -33,6 +34,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           {children}
           <NavigationLoader />
           <Toaster />
+          <PublicAletMount />
         </Providers>
       </body>
     </html>

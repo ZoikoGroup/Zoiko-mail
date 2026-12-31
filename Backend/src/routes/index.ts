@@ -31,6 +31,7 @@ import { participantRouter } from "../modules/participant/participant.routes.js"
 import { eventsRouter } from "../modules/events/events.routes.js";
 import { calendarRouter } from "../modules/calendar/calendar.routes.js";
 import { workGraphRouter } from "../modules/workgraph/workgraph.routes.js";
+import { publicAletStaffRouter } from "../modules/public-alet/public-alet.staff.routes.js";
 import { bookingPublicRouter } from "../modules/calendar/booking-public.routes.js";
 
 const apiRouter = Router();
@@ -62,6 +63,8 @@ apiRouter.use("/lifecycle", lifecycleRouter);
 // and /support/platform/tickets are more specific and must win the match.
 apiRouter.use("/support/platform/tickets", ticketPlatformRouter);
 apiRouter.use("/support/tickets", ticketRouter);
+// What the public chatbot may say. Zoiko staff only; no workspace data.
+apiRouter.use("/support/platform/public-alet", publicAletStaffRouter);
 // Mount the platform support console before the tenant-scoped /support router:
 // supportRouter runs tenantContext (ACTIVE membership required), which would
 // otherwise reject staff sessions that lack a tenant context.

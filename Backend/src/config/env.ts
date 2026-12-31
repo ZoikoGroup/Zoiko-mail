@@ -320,9 +320,79 @@ export const envSchema = z.object({
   FLAG_OUTBOUND_SENDING_ENABLED: boolFlag("true"),
   FLAG_CUSTOM_DOMAIN_ENABLED: boolFlag("false"),
   FLAG_PROVIDER_CALLBACKS_ACCEPTING: boolFlag("true"),
+  // ── Public Alet, the anonymous visitor chatbot ───────────────────────────
+  // Off by default. Not in common/flags: that list is for capabilities scoped
+  // to a tenant, and this one has no tenant. Staff can also stop the chatbot
+  // without a restart, from the support console.
+  PUBLIC_ALET_ENABLED: boolFlag("false"),
+  /** One setting, because the public name still needs legal clearance. */
+  PUBLIC_ALET_NAME: z.string().trim().min(1).max(40).default("Alet™"),
+  PUBLIC_ALET_SUPPORT_EMAIL: z.string().email().default("support@zoikomail.com"),
+  /** Unset, the chatbot says no sales contact is published. */
+  PUBLIC_ALET_SALES_EMAIL: z.preprocess(blankAsUndefined, z.string().email().optional()),
+  /** Where privacy requests go. Unset, they go to the support address. */
+  PUBLIC_ALET_PRIVACY_EMAIL: z.preprocess(blankAsUndefined, z.string().email().optional()),
+  /** An official status page, once there is one. */
+  PUBLIC_ALET_STATUS_URL: z.preprocess(blankAsUndefined, z.string().url().startsWith("https://").optional()),
+  /** Unset, the chatbot says prices are not published yet. */
+  PUBLIC_ALET_PRICING_URL: z.preprocess(blankAsUndefined, z.string().url().startsWith("https://").optional()),
+  /**
+   * How long a guest session lasts. No default: the period is a privacy
+   * decision, and until it is made no session is created.
+   */
+  PUBLIC_ALET_SESSION_MINUTES: z.preprocess(blankAsUndefined, z.coerce.number().int().min(5).max(1440).optional()),
+  PUBLIC_ALET_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60_000),
+  PUBLIC_ALET_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(120),
+  PUBLIC_ALET_SEARCH_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(20),
+  PUBLIC_ALET_SUBMIT_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(10),
+  /** Forms that are on, once each has a team to answer it: support, security, sales, privacy. */
+  PUBLIC_ALET_FORMS: z
+    .string()
+    .default("")
+    .transform((v) => v.split(",").map((f) => f.trim().toUpperCase()).filter(Boolean))
+    .pipe(z.array(z.enum(["SUPPORT", "SECURITY", "SALES", "PRIVACY"]))),
+  /** Ratings and reports about what the chatbot said. */
+  PUBLIC_ALET_FEEDBACK_ENABLED: boolFlag("false"),
+  /** Offers product updates, as its own unticked choice, on the sales form. */
+  PUBLIC_ALET_MARKETING_OPT_IN: boolFlag("false"),
+  /** Which privacy notice visitors are agreeing under. No default. */
+  PUBLIC_ALET_NOTICE_VERSION: z.preprocess(blankAsUndefined, z.string().max(60).optional()),
+  /** Days a finished request is kept. No default: a privacy decision. */
+  PUBLIC_ALET_RECORD_DAYS: z.preprocess(blankAsUndefined, z.coerce.number().int().min(1).max(3650).optional()),
+  /** AI answers, written by Groq and nobody else. Needs GROQ_API_KEY. */
+  PUBLIC_ALET_AI_ENABLED: boolFlag("false"),
+  /** Used by the public chatbot only. */
+  GROQ_API_KEY: z.preprocess(blankAsUndefined, z.string().trim().optional()),
+  /** Must support strict structured output, or no answer can be read. */
+  GROQ_MODEL: z.preprocess(blankAsUndefined, z.string().trim().default("openai/gpt-oss-120b")),
+  /** Tried in this order while GROQ_MODEL is over its limit: Groq counts each model by itself. */
+  GROQ_SPARE_MODEL: z.preprocess(blankAsUndefined, z.string().trim().default("qwen/qwen3.8-27b,openai/gpt-oss-20b")),
+  /** Lets the chat inside the mail app write emails and answer everyday questions. */
+  PUBLIC_ALET_WRITING_HELP: boolFlag("true"),
+  /** Most questions sent to the AI in a day, for every visitor together. */
+  PUBLIC_ALET_AI_DAILY_LIMIT: z.coerce.number().int().min(0).default(500),
+  PUBLIC_ALET_AI_SESSION_LIMIT: z.coerce.number().int().min(1).default(20),
+  /** Most questions from one address in a day, so nobody uses up everyone's. */
+  PUBLIC_ALET_AI_ADDRESS_LIMIT: z.coerce.number().int().min(1).default(60),
+  /** Most requests and reports saved in a day, against floods of spam. */
+  PUBLIC_ALET_SUBMIT_DAILY_LIMIT: z.coerce.number().int().min(1).default(300),
 }).superRefine((value, context) => {
   if (value.JWT_ACCESS_SECRET === value.JWT_REFRESH_SECRET) {
     context.addIssue({ code: "custom", path: ["JWT_REFRESH_SECRET"], message: "must differ from JWT_ACCESS_SECRET" });
+  }
+  // Caught at start-up, rather than by a visitor whose request is refused.
+  const aletNeeds: Record<string, boolean> = {
+    PUBLIC_ALET_SESSION_MINUTES: value.PUBLIC_ALET_FORMS.length > 0 || value.PUBLIC_ALET_FEEDBACK_ENABLED || value.PUBLIC_ALET_AI_ENABLED,
+    PUBLIC_ALET_NOTICE_VERSION: value.PUBLIC_ALET_FORMS.length > 0 || value.PUBLIC_ALET_FEEDBACK_ENABLED || value.PUBLIC_ALET_AI_ENABLED,
+    PUBLIC_ALET_RECORD_DAYS: value.PUBLIC_ALET_FORMS.length > 0 || value.PUBLIC_ALET_FEEDBACK_ENABLED,
+    ENCRYPTION_KEY: value.PUBLIC_ALET_FORMS.length > 0 || value.PUBLIC_ALET_FEEDBACK_ENABLED,
+    GROQ_API_KEY: value.PUBLIC_ALET_AI_ENABLED,
+    PUBLIC_ALET_SALES_EMAIL: value.PUBLIC_ALET_FORMS.includes("SALES"),
+  };
+  for (const [key, needed] of Object.entries(aletNeeds)) {
+    if (needed && value[key as keyof typeof value] === undefined) {
+      context.addIssue({ code: "custom", path: [key], message: "is required by the public chatbot features that are switched on" });
+    }
   }
   if (value.NODE_ENV !== "test" && value.BCRYPT_ROUNDS < 10) {
     context.addIssue({

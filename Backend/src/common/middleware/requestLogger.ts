@@ -15,8 +15,11 @@ export function requestLogger(req: Request, res: Response, next: NextFunction): 
       path: req.path,
       statusCode: res.statusCode,
       durationMs: Math.round(durationMs * 100) / 100,
-      ipAddress: req.ip,
-      userAgent: req.header("user-agent"),
+      // Visitors to the public chatbot are anonymous, so their address and
+      // browser are not kept. Rate limiting still uses the address, in memory.
+      ...(req.originalUrl.startsWith("/api/v1/public/alet")
+        ? {}
+        : { ipAddress: req.ip, userAgent: req.header("user-agent") }),
     };
 
     if (res.statusCode >= 500) logger.error(details, "Request completed");

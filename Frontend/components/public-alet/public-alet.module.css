@@ -1,0 +1,1174 @@
+/*
+ * The public chatbot's own colours, separate from the app's theme: it looks
+ * the same on the sign-in page, on a help page and on another website.
+ */
+.root {
+  --alet-navy: #0a2e57;
+  --alet-blue: #176bcd;
+  --alet-blue-dark: #0f4f9c;
+  --alet-pale: #e9f3ff;
+  --alet-surface: #ffffff;
+  --alet-soft: #f5f9fd;
+  --alet-line: #8395a9;
+  --alet-line-soft: #cbdbea;
+  --alet-ink: #14263a;
+  --alet-muted: #4a5d72;
+  --alet-warn-bg: #fff1dc;
+  --alet-warn-line: #e3b567;
+  --alet-warn-ink: #855300;
+  /* Under white words, so these stay dark in both themes. */
+  --alet-bar: #0a2e57;
+  --alet-press: #0f4f9c;
+  --alet-edge: #a9c9ec;
+  --alet-hint: #566a80;
+  --alet-bad: #a4262c;
+  --alet-bad-line: #b3261e;
+  --alet-gap: 8px;
+  --alet-leading: 1.5;
+  --alet-text: 1;
+  color: var(--alet-ink);
+  color-scheme: light;
+  font-family: Aptos, "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-size: calc(1rem * var(--alet-text));
+  line-height: var(--alet-leading);
+  text-align: start;
+}
+/* The mail app has a dark theme, and there the chat follows it. */
+:global(.dark) .inApp {
+  --alet-navy: #dce8fa;
+  --alet-blue: #2f6fed;
+  --alet-blue-dark: #9dbeff;
+  --alet-pale: #1a3258;
+  --alet-surface: #0d1828;
+  --alet-soft: #14243b;
+  --alet-line: #7f93ad;
+  --alet-line-soft: #2b3f5e;
+  --alet-ink: #e8eef7;
+  --alet-muted: #afbcce;
+  --alet-warn-bg: #2e2310;
+  --alet-warn-line: #8a6826;
+  --alet-warn-ink: #f2c879;
+  --alet-edge: #3d5a86;
+  --alet-hint: #a3b2c6;
+  --alet-bad: #ffa39c;
+  --alet-bad-line: #ff8a80;
+  color-scheme: dark;
+}
+.root *,
+.root *::before {
+  box-sizing: border-box;
+}
+.roomy {
+  --alet-gap: 14px;
+  --alet-leading: 1.85;
+  letter-spacing: 0.03em;
+  word-spacing: 0.08em;
+}
+
+.large {
+  --alet-text: 1.25;
+}
+/* Shown by a page whose chat could not start. */
+.helpLink {
+  position: fixed;
+  inset-block-end: 20px;
+  inset-inline-end: 20px;
+  z-index: 35;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--alet-bar);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.launcher {
+  position: fixed;
+  inset-block-end: calc(20px + env(safe-area-inset-bottom, 0px));
+  inset-inline-end: calc(20px + env(safe-area-inset-right, 0px));
+  z-index: 900;
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  padding: 0;
+  border: 2px solid #ffffff;
+  border-radius: 50%;
+  background: var(--alet-bar);
+  box-shadow: 0 6px 20px rgba(10, 46, 87, 0.35);
+  cursor: pointer;
+}
+/* On a phone's sign-in page the button follows the form instead of floating:
+   there it would lie over the password field or the Log In button. */
+.inline .launcher {
+  position: relative;
+  inset: auto;
+  margin: 12px 20px 20px auto;
+}
+.launcher:hover {
+  background: var(--alet-press);
+}
+.launcher img {
+  width: 30px;
+  height: 30px;
+  object-fit: contain;
+}
+
+.panel {
+  position: fixed;
+  inset-block-end: 16px;
+  inset-inline-end: 16px;
+  z-index: 901;
+  display: flex;
+  flex-direction: column;
+  width: clamp(360px, 32vw, 440px);
+  height: min(760px, calc(100dvh - 32px));
+  overflow: hidden;
+  /* Only the messages scroll. "hidden" can still be scrolled by a script. */
+  overflow: clip;
+  border: 1px solid var(--alet-line-soft);
+  border-radius: 20px;
+  background: var(--alet-surface);
+  box-shadow: 0 18px 50px rgba(10, 46, 87, 0.3);
+  animation: rise 160ms ease-out;
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+.still .panel {
+  animation: none;
+}
+/* In the mail app: above the row of buttons under a message, and beneath its
+   dialogs (50), so neither Create task nor Send is ever covered. On small
+   screens, over its bottom bar and the round Compose button (20 and 30). */
+.inApp .launcher {
+  inset-block-end: 84px;
+  z-index: 35;
+}
+.inApp .panel {
+  z-index: 45;
+}
+@media (max-width: 1023px) {
+  .inApp .launcher {
+    inset-block-end: calc(148px + env(safe-area-inset-bottom, 0px));
+    inset-inline-end: calc(16px + env(safe-area-inset-right, 0px));
+  }
+}
+/* Full screen on a phone, and always inside the website's frame. */
+.sheet .panel,
+.framed .panel {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.sheet .panel {
+  inset-block: var(--alet-top, 0px) auto;
+  height: var(--alet-height, 100dvh);
+  padding-block: env(safe-area-inset-top, 0px) env(safe-area-inset-bottom, 0px);
+}
+.framed .launcher {
+  inset-block-end: 12px;
+  inset-inline-end: 12px;
+}
+
+.header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  min-height: 76px;
+  padding: 12px 8px 12px 16px;
+  background: var(--alet-bar);
+  color: #ffffff;
+}
+.header img {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  margin-inline-end: 12px;
+  padding: 2px;
+  border-radius: 12px;
+  background: #ffffff;
+  object-fit: contain;
+}
+.brand {
+  flex: 1;
+  min-width: 0;
+}
+.brand h2 {
+  margin: 0;
+  color: #ffffff;
+  font-size: calc(1.375rem * var(--alet-text));
+  font-weight: 700;
+  line-height: 1.25;
+}
+.brand .long {
+  font-size: calc(1.125rem * var(--alet-text));
+}
+.brand p {
+  margin: 0;
+  color: #dce9f8;
+  font-size: calc(0.8125rem * var(--alet-text));
+  line-height: 1.3;
+}
+.icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: #ffffff;
+  cursor: pointer;
+}
+.clear {
+  align-self: center;
+  color: var(--alet-muted);
+}
+.unseen {
+  align-self: center;
+  margin-block: 6px;
+  border-radius: 22px;
+}
+.trap {
+  position: absolute;
+  inset-inline-start: -9999px;
+}
+.sheet .link {
+  min-height: 44px;
+}
+.icon:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.scope {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  padding: 8px 16px;
+  background: var(--alet-pale);
+  color: var(--alet-navy);
+}
+
+.scope p {
+  margin: 0;
+  font-size: calc(0.8125rem * var(--alet-text));
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+.scope button {
+  position: relative;
+  min-height: 28px;
+  padding: 2px 10px;
+  border: 1px solid var(--alet-blue);
+  border-radius: 8px;
+  background: var(--alet-surface);
+  color: var(--alet-blue-dark);
+  font: inherit;
+  font-size: calc(0.8125rem * var(--alet-text));
+  font-weight: 600;
+  cursor: pointer;
+}
+/* Easier to press than it looks. */
+.scope button::before {
+  position: absolute;
+  inset: -9px -6px;
+  content: "";
+}
+
+.scroll {
+  /* Keeps the text for screen readers inside, not stretching the panel. */
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  padding: 12px 16px 16px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--alet-surface);
+  overflow-wrap: anywhere;
+}
+.root .scroll > * + *,
+.root .stack > * + * {
+  margin-block-start: calc(var(--alet-gap) * 1.5);
+}
+.scroll h3 {
+  margin: 0;
+  color: var(--alet-navy);
+  font-size: calc(1.1875rem * var(--alet-text));
+  font-weight: 700;
+  line-height: 1.35;
+}
+.scroll h4 {
+  margin: 0;
+  color: var(--alet-navy);
+  font-size: calc(1rem * var(--alet-text));
+  font-weight: 700;
+}
+.scroll p {
+  margin-block: 0;
+}
+.scroll ul,
+.scroll ol {
+  margin-block-end: 0;
+  padding: 0;
+}
+.greeting h3 {
+  display: inline;
+  font-size: 1em;
+  font-weight: 400;
+}
+.greeting p {
+  display: inline;
+  color: var(--alet-navy);
+}
+.greeting h3::after {
+  content: " ";
+}
+.greeting .link {
+  display: flex;
+}
+.root .scroll > .greeting + h4 {
+  margin-block-start: 6px;
+}
+/* A small capital label over a part of a screen. */
+.scroll .eyebrow {
+  color: var(--alet-blue-dark);
+  font-size: calc(0.8125rem * var(--alet-text));
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+.tinted,
+.strip {
+  padding: 12px 14px;
+  border: 1px solid var(--alet-line-soft);
+  border-radius: 12px;
+  background: var(--alet-pale);
+}
+.strip {
+  color: var(--alet-navy);
+  font-size: calc(0.875rem * var(--alet-text));
+  font-weight: 600;
+}
+.path {
+  display: block;
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 1px solid var(--alet-line-soft);
+  border-radius: 8px;
+  background: var(--alet-pale);
+  color: var(--alet-muted);
+  font: inherit;
+  font-size: calc(0.8125rem * var(--alet-text));
+  text-align: start;
+  cursor: pointer;
+}
+.path:hover {
+  color: var(--alet-blue-dark);
+  text-decoration: underline;
+}
+.today {
+  color: var(--alet-muted);
+  font-size: calc(0.875rem * var(--alet-text));
+  text-align: center;
+}
+.muted {
+  color: var(--alet-muted);
+  font-size: calc(0.875rem * var(--alet-text));
+}
+
+.cards {
+  display: grid;
+  gap: var(--alet-gap);
+  list-style: none;
+}
+.card {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+  min-height: 56px;
+  padding: 8px 16px;
+  border: 1px solid var(--alet-line-soft);
+  border-radius: 12px;
+  background: var(--alet-surface);
+  color: var(--alet-ink);
+  font: inherit;
+  line-height: calc(var(--alet-leading) * 0.92);
+  text-align: start;
+  text-decoration: none;
+  cursor: pointer;
+}
+.card:hover {
+  border-color: var(--alet-blue);
+  background: var(--alet-pale);
+}
+.card strong {
+  display: block;
+  color: var(--alet-navy);
+}
+.card > span:not(.badge) {
+  flex: 1;
+  min-width: 0;
+}
+.card span span {
+  display: block;
+  color: var(--alet-muted);
+  font-size: calc(0.875rem * var(--alet-text));
+}
+.card .over {
+  color: var(--alet-blue-dark);
+  font-size: calc(0.8125rem * var(--alet-text));
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+/* The arrow at the end of a choice or a way on. */
+.card::after,
+.next::after {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-block-start: 2px solid var(--alet-blue);
+  border-inline-end: 2px solid var(--alet-blue);
+  content: "";
+  transform: rotate(45deg);
+}
+.numbered {
+  display: flex;
+  gap: 12px;
+}
+.badge {
+  display: grid;
+  flex: none;
+  align-self: flex-start;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--alet-line-soft);
+  border-radius: 10px;
+  background: var(--alet-pale);
+  color: var(--alet-blue-dark);
+  font-weight: 700;
+}
+.next {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 36px;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--alet-blue-dark);
+  font: inherit;
+  font-weight: 600;
+  text-align: start;
+  cursor: pointer;
+}
+.next:hover {
+  text-decoration: underline;
+}
+.sheet .next {
+  min-height: 44px;
+}
+/* Topics, two beside each other where they fit. */
+.tiles {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr));
+}
+.tiles li,
+.tiles .card {
+  height: 100%;
+}
+.tiles .card {
+  align-items: flex-start;
+  padding-inline: 12px;
+}
+.tiles .card::after {
+  content: none;
+}
+
+.steps {
+  padding: 0;
+  counter-reset: step;
+  list-style: none;
+}
+.steps li + li {
+  margin-block-start: calc(var(--alet-gap) * 1.5);
+}
+.steps li {
+  position: relative;
+  min-height: 32px;
+  padding-block-start: 4px;
+  padding-inline-start: 44px;
+  counter-increment: step;
+}
+.steps li::before {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--alet-edge);
+  border-radius: 50%;
+  background: var(--alet-pale);
+  color: var(--alet-blue-dark);
+  content: counter(step, decimal-leading-zero);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+.can,
+.cannot {
+  padding-inline-start: 22px !important;
+}
+.can {
+  list-style: "✓  ";
+}
+.cannot {
+  list-style: "✕  ";
+}
+.can li::marker,
+.cannot li::marker {
+  color: var(--alet-blue-dark);
+  font-weight: 700;
+}
+.plain {
+  padding-inline-start: 20px !important;
+  list-style: disc;
+}
+.warning {
+  padding: 12px 14px;
+  border: 1px solid var(--alet-warn-line);
+  border-radius: 12px;
+  background: var(--alet-warn-bg);
+}
+.alert h3 {
+  color: var(--alet-warn-ink);
+  font-size: calc(1rem * var(--alet-text));
+}
+.alert h3::before {
+  margin-inline-end: 10px;
+  content: "!";
+}
+.alert p {
+  margin-block-start: 4px;
+}
+.warning strong {
+  color: var(--alet-warn-ink);
+}
+.source {
+  padding-block-start: 10px;
+  border-block-start: 1px solid var(--alet-line-soft);
+  color: var(--alet-muted);
+  font-size: calc(0.875rem * var(--alet-text));
+}
+.block {
+  padding: 12px 14px;
+  border: 1px solid var(--alet-line-soft);
+  border-radius: 12px;
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 8px 16px;
+  border: 1px solid var(--alet-line);
+  border-radius: 10px;
+  background: var(--alet-surface);
+  color: var(--alet-navy);
+  font: inherit;
+  font-weight: 600;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+}
+.button:hover {
+  background: var(--alet-pale);
+}
+.primary {
+  background: var(--alet-blue);
+  color: #ffffff;
+}
+.primary:hover {
+  background: var(--alet-press);
+}
+/* The one main thing to do takes the whole width. */
+.scroll > .primary,
+.scroll .stack > .primary {
+  width: 100%;
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.row > .cards {
+  flex: 1 1 100%;
+}
+.row > .button {
+  flex: 1 1 auto;
+  min-width: min(100%, 9rem);
+}
+.link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--alet-blue-dark);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.check {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  min-height: 44px;
+  padding-block: 8px;
+}
+.check input {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin: 1px 0 0;
+  accent-color: var(--alet-blue-dark);
+}
+.switch {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 12px 14px;
+  border: 1px solid var(--alet-line-soft);
+  border-radius: 12px;
+  background: var(--alet-soft);
+  cursor: pointer;
+}
+.switch > span {
+  flex: 1;
+  color: var(--alet-navy);
+}
+.switch input {
+  position: relative;
+  flex: none;
+  order: 1;
+  width: 52px;
+  height: 30px;
+  margin: 0;
+  border-radius: 15px;
+  appearance: none;
+  background: #6f8299;
+  cursor: pointer;
+  transition: background 120ms;
+}
+.switch input::before {
+  position: absolute;
+  inset-block-start: 3px;
+  inset-inline-start: 3px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #ffffff;
+  content: "";
+  transition: transform 120ms;
+}
+.switch input:checked {
+  background: var(--alet-blue);
+}
+.switch input:checked::before {
+  transform: translateX(22px);
+}
+.still .switch input,
+.still .switch input::before {
+  transition: none;
+}
+.choices .check {
+  align-items: center;
+  margin-block-start: var(--alet-gap);
+  padding: 8px 12px;
+  border: 1px solid var(--alet-line-soft);
+  border-radius: 10px;
+  background: var(--alet-soft);
+}
+.caps .field label {
+  color: var(--alet-navy);
+  font-size: calc(0.8125rem * var(--alet-text));
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+.field label {
+  display: block;
+  margin-block-end: 4px;
+  font-weight: 600;
+}
+.field select,
+.field input,
+.field textarea {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1px solid var(--alet-line);
+  border-radius: 10px;
+  background: var(--alet-soft);
+  color: var(--alet-ink);
+  font: inherit;
+}
+
+.field textarea {
+  resize: vertical;
+}
+.field [aria-invalid="true"] {
+  border-color: var(--alet-bad-line);
+}
+.choices {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.choices legend {
+  padding: 0;
+  font-weight: 600;
+}
+.toggle {
+  min-width: 44px;
+  min-height: 44px;
+  margin-block-start: 6px;
+  padding: 6px 12px;
+  border: 1px solid var(--alet-line);
+  border-radius: 10px;
+  background: var(--alet-surface);
+  color: var(--alet-ink);
+  font: inherit;
+  font-size: calc(0.875rem * var(--alet-text));
+  cursor: pointer;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.chips .toggle {
+  flex: 1 1 auto;
+  margin: 0;
+  background: var(--alet-pale);
+  color: var(--alet-navy);
+  font-weight: 600;
+}
+.toggle[aria-pressed="true"],
+.chips .toggle[aria-pressed="true"] {
+  border-color: var(--alet-press);
+  background: var(--alet-press);
+  color: #ffffff;
+}
+.toggle[aria-pressed="true"]::before {
+  content: "✓ ";
+}
+.ask {
+  align-self: center;
+}
+.asked {
+  width: fit-content;
+  max-width: 85%;
+  margin-inline-start: auto;
+  padding: 12px 16px;
+  border-radius: 14px;
+  background: var(--alet-pale);
+  color: var(--alet-navy);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.asked .muted {
+  font-weight: 400;
+}
+/* Alet's side of the conversation, beside its picture. */
+.reply {
+  position: relative;
+  padding-inline-start: 46px;
+}
+.reply::before {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: url("/zoiko-icon.png") center / contain no-repeat;
+  content: "";
+}
+.said {
+  padding: 14px 16px;
+  border: 1px solid var(--alet-line-soft);
+  border-radius: 14px;
+  background: var(--alet-soft);
+}
+.greeting .aiNote {
+  display: block;
+  margin-block-start: 6px;
+}
+/* A little room above the newest question once it is scrolled to the top. */
+.root [data-turn] {
+  scroll-margin-block-start: 12px;
+}
+.inApp .steps li {
+  min-height: 26px;
+  padding-block-start: 2px;
+  padding-inline-start: 36px;
+}
+.inApp .steps li + li {
+  margin-block-start: 10px;
+}
+.inApp .steps li::before {
+  width: 26px;
+  height: 26px;
+  content: counter(step);
+}
+.scroll .list {
+  padding-inline-start: 24px;
+}
+.scroll ol.list {
+  list-style: decimal;
+}
+.scroll ul.list {
+  list-style: disc;
+}
+.list li + li {
+  margin-block-start: 6px;
+}
+.list li::marker {
+  color: var(--alet-blue-dark);
+  font-weight: 700;
+}
+.subject {
+  padding-block-end: 10px;
+  border-block-end: 1px solid var(--alet-line-soft);
+}
+.after {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  align-items: center;
+}
+.scroll .said h3 {
+  font-size: calc(1rem * var(--alet-text));
+}
+/* No room to spare: the words matter more than the picture. */
+@media (max-width: 340px) {
+  .reply {
+    padding: 0;
+  }
+  .reply::before {
+    content: none;
+  }
+}
+.cite {
+  color: var(--alet-muted);
+  font-size: calc(0.8125rem * var(--alet-text));
+}
+.shown {
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--alet-line);
+  border-radius: 12px;
+}
+.shown > div + div {
+  margin-block-start: 10px;
+}
+.shown dt {
+  color: var(--alet-muted);
+  font-size: calc(0.875rem * var(--alet-text));
+}
+.shown dd {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.updates {
+  list-style: none;
+}
+.updates li {
+  position: relative;
+  padding-block-end: 14px;
+  padding-inline-start: 26px;
+}
+.updates li::before {
+  position: absolute;
+  inset-block-start: 6px;
+  inset-inline-start: 0;
+  z-index: 1;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--alet-blue);
+  content: "";
+}
+.updates li:not(:last-child)::after {
+  position: absolute;
+  inset-block: 8px -8px;
+  inset-inline-start: 5px;
+  width: 2px;
+  background: var(--alet-edge);
+  content: "";
+}
+.pill {
+  display: inline-block;
+  margin-inline-end: 4px;
+  padding: 2px 12px;
+  border: 1px solid var(--alet-edge);
+  border-radius: 999px;
+  background: var(--alet-pale);
+  color: var(--alet-blue-dark);
+  font-size: calc(0.875rem * var(--alet-text));
+}
+.parts {
+  display: grid;
+  gap: var(--alet-gap);
+  list-style: none;
+}
+.parts li {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 14px;
+  border: 1px solid var(--alet-line-soft);
+  border-radius: 12px;
+}
+.parts strong {
+  display: block;
+  color: var(--alet-navy);
+}
+.dot {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--alet-warn-line);
+  border-radius: 50%;
+  background: var(--alet-warn-bg);
+  color: var(--alet-warn-ink);
+  font-size: 0.875rem;
+  font-weight: 700;
+}
+.parts [data-state="OPERATIONAL"] .dot {
+  border-color: var(--alet-edge);
+  background: var(--alet-pale);
+  color: var(--alet-blue-dark);
+}
+.scroll h5 {
+  margin: 0;
+  color: var(--alet-navy);
+  font-size: calc(1rem * var(--alet-text));
+  font-weight: 700;
+}
+
+.composer {
+  flex: none;
+  padding: 10px 16px 10px;
+  border-block-start: 1px solid var(--alet-line-soft);
+  background: var(--alet-surface);
+}
+.composer form,
+.find {
+  display: flex;
+  gap: 4px;
+  align-items: flex-end;
+  padding: 4px;
+  border: 1px solid var(--alet-line);
+  border-radius: 12px;
+  background: var(--alet-soft);
+}
+.composer textarea,
+.find input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 10px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--alet-ink);
+  font: inherit;
+  font-size: calc(1rem * var(--alet-text));
+  line-height: 1.5;
+  resize: none;
+}
+.composer > label {
+  display: block;
+  margin-block-end: 4px;
+  font-size: calc(0.875rem * var(--alet-text));
+  font-weight: 600;
+}
+.about {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  align-items: center;
+  margin: 0 0 6px;
+  font-size: calc(0.875rem * var(--alet-text));
+}
+.warned {
+  display: block;
+}
+.more > summary {
+  min-height: 44px;
+  padding-block: 10px;
+  color: var(--alet-blue-dark);
+  font-weight: 600;
+  cursor: pointer;
+}
+.find .icon {
+  color: var(--alet-muted);
+}
+.composer textarea::placeholder,
+.find input::placeholder {
+  overflow: hidden;
+  color: var(--alet-hint);
+  opacity: 1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.composer form:focus-within,
+.find:focus-within {
+  outline: 2px solid var(--alet-blue);
+  outline-offset: 0;
+}
+.composer form:has(button:focus-visible),
+.find:has(button:focus-visible) {
+  outline: none;
+}
+.root .composer textarea:focus-visible,
+.root .find input:focus-visible {
+  outline: none;
+}
+.composer .wrong {
+  border-color: var(--alet-bad);
+}
+.send {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: var(--alet-blue);
+  color: #ffffff;
+  cursor: pointer;
+}
+.send:hover {
+  background: var(--alet-press);
+}
+.problem {
+  margin: 6px 0 0;
+  color: var(--alet-bad);
+  font-size: calc(0.875rem * var(--alet-text));
+  font-weight: 600;
+}
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  align-items: center;
+  margin-block-start: 6px;
+  color: var(--alet-muted);
+  font-size: calc(0.8125rem * var(--alet-text));
+}
+.footer p {
+  margin: 0;
+}
+.sheet .footer p {
+  flex-basis: 100%;
+}
+/* The panel is narrower here, and the links belong on one line. */
+@media (max-width: 1374px) {
+  .footer p {
+    flex-basis: 100%;
+  }
+}
+.sheet .footer {
+  gap: 0 20px;
+}
+
+.root :where(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 3px solid var(--alet-blue);
+  outline-offset: 2px;
+}
+.header :where(button):focus-visible,
+.launcher:focus-visible {
+  outline-color: #ffffff !important;
+  outline-offset: -5px !important;
+}
+/* These are only ever focused by the chat itself, to be read from there. */
+.scroll h3:focus,
+.root .load:focus-visible {
+  outline: none;
+}
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Very short screens and high zoom: let the whole sheet scroll instead of
+   squeezing the answer between the header and the search box. */
+@media (max-height: 420px) {
+  .panel {
+    overflow-y: auto;
+  }
+  .scroll {
+    flex: none;
+    overflow: visible;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .panel {
+    animation: none;
+  }
+}
+@media (forced-colors: active) {
+  .launcher,
+  .panel,
+  .button,
+  .card,
+  .send,
+  .icon {
+    border: 1px solid ButtonText;
+  }
+  .switch input {
+    width: 22px;
+    height: 22px;
+    appearance: auto;
+  }
+  .switch input::before {
+    content: none;
+  }
+  .root :where(button, a, input, select):focus-visible {
+    outline-color: Highlight !important;
+  }
+}
