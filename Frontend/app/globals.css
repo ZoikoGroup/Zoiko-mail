@@ -540,6 +540,21 @@ body {
   animation: zoi-shimmer 1.4s var(--ease-in-out) infinite;
 }
 
+/* An email being written (RichTextEditor, and what Alet and Sketch suggest). The
+   typography plugin's greys are fixed, which left bold words, headings, links,
+   list numbers and quotes dark on dark; these follow the theme. */
+.zm-email-text {
+  --tw-prose-headings: var(--ink);
+  --tw-prose-bold: var(--ink);
+  --tw-prose-links: var(--ink);
+  --tw-prose-code: var(--ink);
+  --tw-prose-quotes: var(--ink2);
+  --tw-prose-quote-borders: var(--bstrong);
+  --tw-prose-bullets: var(--ink3);
+  --tw-prose-counters: var(--ink3);
+  --tw-prose-hr: var(--border);
+}
+
 /* Keyboard navigators always get a visible focus ring. */
 :focus-visible {
   outline: 2px solid var(--accent);

@@ -52,9 +52,11 @@ export const HELP_ARTICLES: HelpArticle[] = [
     id: "compose",
     category: "mail",
     title: "Writing, replying and forwarding",
-    keywords: "compose send reply forward draft cc bcc",
+    keywords: "compose send reply forward draft cc bcc alet sketch grammar spelling check generate write",
     body: [
       "Choose Compose to start a message. Add people in To, Cc or Bcc, write your message and choose Send.",
+      "Alet, in the bar above your message, checks the grammar, spelling and punctuation of everything you wrote and shows its corrections. Your email changes only when you choose Apply Changes.",
+      "Sketch, beside it, writes an email for you. Describe what you need, such as \"a professional email requesting two days of leave\", and choose Generate.",
       "Open any message and use Reply, Reply all or Forward from the bar at the top or the quick reply at the bottom.",
       "Anything you have not sent is saved in Drafts, so you can leave and come back.",
     ],

@@ -14,6 +14,8 @@ import {
   conversationIdParamsSchema,
   renameConversationSchema,
   sendMessageSchema,
+  checkDraftSchema,
+  sketchSchema,
 } from "./assistant.schema.js";
 import { requireMailboxInWorkspace } from "../mail/mailbox-workspace.guard.js";
 
@@ -29,6 +31,18 @@ function context(req: Request) {
     requestId: req.requestId,
     ipAddress: req.ip ?? null,
     userAgent: req.header("user-agent") ?? null,
+  };
+}
+
+/** The same, with what Mail's own access checks need. */
+function mailContext(req: Request) {
+  const tenant = req.tenantContext!;
+  return {
+    ...context(req),
+    email: tenant.user.email,
+    displayName: tenant.user.displayName,
+    workspace: tenant.workspace,
+    membershipRole: tenant.membershipRole,
   };
 }
 
@@ -154,18 +168,32 @@ assistantRouter.post(
   requireMailboxInWorkspace(),
   validate(attachEmailSchema),
   asyncHandler(async (req: Request, res: Response) => {
-    const tenant = req.tenantContext!;
-    sendSuccess(
-      res,
-      201,
-      await assistantService.attachEmail(req.body, {
-        ...context(req),
-        email: tenant.user.email,
-        workspace: tenant.workspace,
-        membershipRole: tenant.membershipRole,
-      }),
-      req.requestId
-    );
+    sendSuccess(res, 201, await assistantService.attachEmail(req.body, mailContext(req)), req.requestId);
+  })
+);
+
+// The composer's writing tools. Each costs a call to the model like a question
+// does, so they draw on the same budget.
+//
+// Alet's check: the email being written with its mistakes corrected.
+assistantRouter.post(
+  "/check-draft",
+  askLimit,
+  requireMailboxInWorkspace(),
+  validate(checkDraftSchema),
+  asyncHandler(async (req: Request, res: Response) => {
+    sendSuccess(res, 200, await assistantService.checkDraft(req.body, mailContext(req)), req.requestId);
+  })
+);
+
+// Sketch: a new email from a description of it.
+assistantRouter.post(
+  "/sketch",
+  askLimit,
+  requireMailboxInWorkspace(),
+  validate(sketchSchema),
+  asyncHandler(async (req: Request, res: Response) => {
+    sendSuccess(res, 200, await assistantService.sketch(req.body, mailContext(req)), req.requestId);
   })
 );
 

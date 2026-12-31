@@ -29,6 +29,8 @@ import { formatBytes } from "@/lib/file-kind";
 import { RecipientInput } from "@/components/mail/RecipientInput";
 import { RichTextEditor } from "@/components/mail/RichTextEditor";
 import { SendMenu } from "@/components/mail/SendMenu";
+import { AletCheck } from "@/components/mail/AletCheck";
+import { Sketch } from "@/components/mail/Sketch";
 import {
   AttachmentTile,
   FilePreview,
@@ -99,6 +101,8 @@ export function ComposeModal({
   const submit = useComposerSubmit();
   const qc = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  // The composer's own window, which Alet and Sketch open inside.
+  const [dialog, setDialog] = useState<HTMLDivElement | null>(null);
   // The From options. A workspace with no shared mailboxes gets exactly one
   // entry, and the picker stays hidden — nobody should have to choose between
   // one thing.
@@ -721,6 +725,7 @@ export function ComposeModal({
           action stopped half-way, with the message still in Drafts. */}
       <div className="absolute inset-0 bg-black/50" onClick={busy ? undefined : onClose} />
       <div
+        ref={setDialog}
         role="dialog"
         aria-label={MODE_TITLE[mode]}
         className="relative flex max-h-[92vh] w-full max-w-2xl flex-col rounded-t-2xl bg-[var(--surface)] shadow-[var(--sh3)] sm:rounded-2xl"
@@ -848,6 +853,19 @@ export function ComposeModal({
               setBodyHtml(html);
               setBodyText(text);
             }}
+            toolbarEnd={(editor) => (
+              <div className="ml-auto flex items-center gap-1.5">
+                <AletCheck editor={editor} host={dialog} mailboxId={sendAsMailboxId || undefined} disabled={busy} />
+                <Sketch
+                  editor={editor}
+                  host={dialog}
+                  mailboxId={sendAsMailboxId || undefined}
+                  disabled={busy}
+                  subject={subject}
+                  onSubject={setSubject}
+                />
+              </div>
+            )}
           />
 
           {/* The original, sent below the reply; collapsed like a mail client's "…" */}

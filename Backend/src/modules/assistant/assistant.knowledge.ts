@@ -25,6 +25,8 @@ Member workspace sections (left rail)
 Mail
 - Folders: Inbox, Starred, Snoozed, Sent, Drafts, Scheduled, Archive, Spam, Trash. Custom folders are coming soon; use Labels instead.
 - Compose: the Compose button at the top of the folder column. Rich text, To/Cc/Bcc, attachments, signature. Drafts save automatically.
+- Alet button in the composer's toolbar (new messages, replies and forwards): checks the whole email you wrote for grammar, spelling, punctuation and sentence structure. It shows its corrections in a panel, and your email changes only when you choose Apply Changes. When there is nothing to correct, it says so. Your signature and quoted mail are left as they are.
+- Sketch button beside it: writes an email for you. Describe the email you want, for example a professional email requesting two days of leave, and choose Generate. Sketch writes the subject and the whole message, which you can regenerate, copy, or put in your email with Apply Changes. The Undo button takes back what Alet or Sketch changed.
 - Send later: the arrow beside Send ("Schedule send") schedules a message; it appears in Scheduled until it goes out.
 - Reply, Reply all and Forward are on each message. Conversations are grouped and quoted history is folded.
 - Snooze hides a message until a chosen time, then it returns to the Inbox.

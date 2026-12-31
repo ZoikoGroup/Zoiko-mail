@@ -4,12 +4,14 @@ import { AppError } from "../../common/errors/AppError.js";
 import { ErrorCodes } from "../../common/errors/errorCodes.js";
 import { auditService } from "../audit/audit.service.js";
 import { policyService } from "../policy/policy.service.js";
-import { assistantModel, type ChatPart, type ChatTurn } from "./assistant.model.js";
-import type { SendMessageInput } from "./assistant.schema.js";
+import { assistantModel, type ChatAnswer, type ChatPart, type ChatTurn } from "./assistant.model.js";
+import type { CheckDraftInput, SendMessageInput, SketchInput } from "./assistant.schema.js";
 import { assistantStorage, checkFile, extractDocument } from "./assistant.files.js";
 import { emailDocument } from "./assistant.email.js";
+import { CHECK_PROMPT, SKETCH_PROMPT, checkTurns, emailHtml, isClean, numberLinks, sketchedEmail, sketchTurns } from "./assistant.writing.js";
 import { mailService } from "../mail/mail.service.js";
 import { sharedMailboxService } from "../mail/shared-mailbox.service.js";
+import { env } from "../../config/env.js";
 import { logger } from "../../config/logger.js";
 import { PRODUCT_GUIDE, roleLabel } from "./assistant.knowledge.js";
 
@@ -38,9 +40,33 @@ const DEFAULT_FILE_QUESTION = "Please read the attached file(s) and summarise th
 const DEFAULT_EMAIL_QUESTION =
   "Summarise this email: the main point, any requests or decisions, the people involved, deadlines and dates, and what action, if any, I need to take.";
 
+/** A use of AI on a mailbox: its name in AI policies, and what a refusal tells the member. */
+interface MailboxAiUse {
+  actionType: string;
+  mailboxOff: string;
+  policyDenied: string;
+}
+const READ_EMAIL: MailboxAiUse = {
+  actionType: "ASSISTANT_EMAIL_SUMMARY",
+  mailboxOff: "AI is turned off for this mailbox by your administrator, so Alet can't read its emails.",
+  policyDenied: "Your workspace's AI policy does not allow Alet to read emails. Ask an administrator to review the AI policy under Policies.",
+};
+const CHECK_DRAFT: MailboxAiUse = {
+  actionType: "ASSISTANT_DRAFT_CHECK",
+  mailboxOff: "AI is turned off for this mailbox by your administrator, so Alet can't check its emails.",
+  policyDenied: "Your workspace's AI policy does not allow Alet to check emails. Ask an administrator to review the AI policy under Policies.",
+};
+const SKETCH_DRAFT: MailboxAiUse = {
+  actionType: "ASSISTANT_DRAFT_SKETCH",
+  mailboxOff: "AI is turned off for this mailbox by your administrator, so Sketch can't be used in it.",
+  policyDenied: "Your workspace's AI policy does not allow Sketch. Ask an administrator to review the AI policy under Policies.",
+};
+
 /** What the mail side needs to open a message as the member would in Mail. */
 export interface MailReadContext extends AssistantContext {
   email: string;
+  /** Who Sketch signs an email as. */
+  displayName?: string | null;
   workspace?: MembershipRole;
   membershipRole?: MembershipRole;
 }
@@ -447,25 +473,25 @@ export class AssistantService {
   }
 
   /**
-   * The mailbox an email is read from: the member's own, or a shared inbox
-   * they hold read on. AI must be allowed on it (AC-008) and by the
-   * workspace's AI policy for mailbox content.
+   * The mailbox an email is read from, or written in: the member's own, or a
+   * shared inbox they hold access to. AI must be allowed on it (AC-008) and by
+   * the workspace's AI policy for mailbox content. Returns the mailbox's id.
    */
-  private async assertMailboxAllowsAi(context: AssistantContext, sharedMailboxId: string | null) {
+  private async assertMailboxAllowsAi(context: AssistantContext, sharedMailboxId: string | null, use: MailboxAiUse = READ_EMAIL) {
     const mailbox = await prisma.mailbox.findFirst({
       where: sharedMailboxId
         ? { id: sharedMailboxId, tenantId: context.tenantId }
         : { tenantId: context.tenantId, membershipId: context.membershipId },
-      select: { aiEnabled: true },
+      select: { id: true, aiEnabled: true },
     });
     if (mailbox && !mailbox.aiEnabled) {
-      throw new AppError("AI is turned off for this mailbox by your administrator, so Alet can't read its emails.", 403, "ASSISTANT_MAILBOX_AI_DISABLED");
+      throw new AppError(use.mailboxOff, 403, "ASSISTANT_MAILBOX_AI_DISABLED");
     }
     const decision = await policyService.evaluate(
       {
         type: "AI",
         context: {
-          actionType: "ASSISTANT_EMAIL_SUMMARY",
+          actionType: use.actionType,
           source: mailbox?.aiEnabled === false ? "restricted_mailbox" : "mailbox",
           training_on_customer_data: false,
           mailbox: { eligible: mailbox?.aiEnabled ?? true },
@@ -474,12 +500,113 @@ export class AssistantService {
       context
     );
     if (decision.effect === "DENY") {
-      throw new AppError(
-        "Your workspace's AI policy does not allow Alet to read emails. Ask an administrator to review the AI policy under Policies.",
-        403,
-        "ASSISTANT_POLICY_DENIED"
-      );
+      throw new AppError(use.policyDenied, 403, "ASSISTANT_POLICY_DENIED");
     }
+    return mailbox?.id ?? null;
+  }
+
+  /** The mailbox an email is written in, once AI may be used on it: the member's own, or a shared inbox they may send as. */
+  private async mailboxToWriteIn(context: MailReadContext, sharedMailboxId: string | undefined, use: MailboxAiUse) {
+    if (sharedMailboxId) await sharedMailboxService.resolveAccessibleMailbox(context, sharedMailboxId, "canSend");
+    return this.assertMailboxAllowsAi(context, sharedMailboxId ?? null, use);
+  }
+
+  /** The audit trail of the composer's writing tools: that one was used and what it cost, never the text. */
+  private recordWriting(context: AssistantContext, eventType: string, mailboxId: string | null, answer: ChatAnswer, metadata: Record<string, boolean>) {
+    return auditService.record({
+      tenantId: context.tenantId,
+      actorUserId: context.userId,
+      eventType,
+      targetType: "Mailbox",
+      targetId: mailboxId,
+      requestId: context.requestId,
+      ipAddress: context.ipAddress,
+      userAgent: context.userAgent,
+      metadata: {
+        model: answer.model,
+        promptTokens: answer.promptTokens,
+        completionTokens: answer.completionTokens,
+        ...metadata,
+      },
+    });
+  }
+
+  /**
+   * The Alet button in the composer: the member's email with its mistakes
+   * corrected, or word that it has none.
+   *
+   * Only what they typed goes to the model, and nothing is kept here: no
+   * conversation, and no copy of the draft in the audit log. The email itself
+   * is not touched; the composer changes it only when the member says so.
+   */
+  async checkDraft(input: CheckDraftInput, context: MailReadContext): Promise<{ clean: true } | { clean: false; html: string }> {
+    const mailboxId = await this.mailboxToWriteIn(context, input.mailboxId, CHECK_DRAFT);
+
+    const links: string[] = [];
+    const draft = numberLinks(input.draft, links);
+    const previous = input.previous ? numberLinks(input.previous, links) : undefined;
+    // Room for the whole email again and then some. Bytes, not characters: a
+    // letter outside the Latin alphabet costs the model more.
+    const maxOutputTokens = Math.min(16_000, 600 + Math.ceil(Buffer.byteLength(draft, "utf8") / 2));
+    const options = {
+      maxOutputTokens,
+      // A long email takes longer to write out than a chat answer.
+      timeoutMs: Math.max(env.OPENAI_TIMEOUT_MS, Math.min(60_000, 15_000 + maxOutputTokens * 12)),
+    };
+    // The same email gets the same verdict; freer only when asked for another version.
+    let answer = await assistantModel().answer(CHECK_PROMPT, checkTurns(draft, previous), { ...options, temperature: previous ? 0.8 : 0 });
+    // Never offered cut short: applying it would lose the end of the email.
+    if (answer.truncated) {
+      throw new AppError("This email is too long to check in one go. Shorten it and try again.", 422, "ASSISTANT_DRAFT_TOO_LONG");
+    }
+    let html = emailHtml(answer.content, links);
+    const clean = isClean(answer.content, input.draft, html);
+    if (!clean && !html) throw new AppError("The AI assistant returned an empty answer. Try again.", 502, "ASSISTANT_UNAVAILABLE");
+
+    // Among several mistakes the model overlooks one now and then, so what it
+    // corrected is checked like any other email. If that fails, the first
+    // correction still stands.
+    if (!clean) {
+      const corrected = numberLinks(html, links);
+      const second = await assistantModel()
+        .answer(CHECK_PROMPT, checkTurns(corrected), { ...options, temperature: 0 })
+        .catch(() => null);
+      if (second) {
+        const better = second.truncated ? "" : emailHtml(second.content, links);
+        if (better && !isClean(second.content, corrected, better)) html = better;
+        answer = {
+          ...second,
+          promptTokens: (answer.promptTokens ?? 0) + (second.promptTokens ?? 0),
+          completionTokens: (answer.completionTokens ?? 0) + (second.completionTokens ?? 0),
+        };
+      }
+    }
+
+    await this.recordWriting(context, "ASSISTANT_DRAFT_CHECKED", mailboxId, answer, { clean, regenerated: Boolean(previous) });
+    return clean ? { clean } : { clean, html };
+  }
+
+  /**
+   * Sketch: a complete email, with its subject, written from the member's
+   * description of it. Nothing is kept here either, and the composer uses the
+   * email only when the member applies it.
+   */
+  async sketch(input: SketchInput, context: MailReadContext) {
+    const mailboxId = await this.mailboxToWriteIn(context, input.mailboxId, SKETCH_DRAFT);
+
+    const answer = await assistantModel().answer(SKETCH_PROMPT, sketchTurns(input.prompt, context.displayName?.trim() || null, input.previous), {
+      maxOutputTokens: 3_000,
+      temperature: input.previous ? 0.9 : 0.5,
+      timeoutMs: Math.max(env.OPENAI_TIMEOUT_MS, 50_000),
+    });
+    if (answer.truncated) {
+      throw new AppError("That email came out too long to finish. Ask for a shorter one.", 422, "ASSISTANT_DRAFT_TOO_LONG");
+    }
+    const email = sketchedEmail(answer.content);
+    if (!email) throw new AppError("Alet didn't write an email this time. Try again, or describe it in more detail.", 502, "ASSISTANT_UNAVAILABLE");
+
+    await this.recordWriting(context, "ASSISTANT_DRAFT_SKETCHED", mailboxId, answer, { regenerated: Boolean(input.previous) });
+    return email;
   }
 
   /**
