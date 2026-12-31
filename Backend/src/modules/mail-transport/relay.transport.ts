@@ -4,6 +4,7 @@ import { prisma } from "../../config/prisma.js";
 import { env } from "../../config/env.js";
 import { attachmentStorage } from "../mail/attachment.storage.js";
 import { dkimService } from "../domain/dkim.service.js";
+import { azureRelayService } from "../azure-acs/azure-acs.service.js";
 
 /**
  * Outbound mail to the internet through an authenticated SMTP relay —
@@ -96,7 +97,7 @@ export class RelayTransport {
     const dkim = await dkimService.signingKeyFor(tenantId, domain);
     const displayName = message.sentAsMailbox?.displayName ?? message.author.displayName;
 
-    const result = await this.client().sendMail({
+    const mail = {
       from: displayName ? { name: displayName, address: from } : from,
       to,
       cc: cc.length ? cc : undefined,
@@ -114,7 +115,17 @@ export class RelayTransport {
         }))
       ),
       ...(dkim ? { dkim } : {}),
-    });
+    };
+    let result;
+    try {
+      result = await this.client().sendMail(mail);
+    } catch (error) {
+      // The relay says the domain is not linked or the sender name is missing:
+      // fix exactly that at Azure and try once more. Anything else surfaces
+      // unchanged for the job's normal retry.
+      if (!(await azureRelayService.healFromRelayError(error, from))) throw error;
+      result = await this.client().sendMail(mail);
+    }
 
     const accepted = new Set((result.accepted as Array<string | { address: string }>).map(addressOf));
     const now = new Date();
