@@ -13,6 +13,7 @@ import {
 import { prisma } from "../../config/prisma.js";
 import { env } from "../../config/env.js";
 import { logger } from "../../config/logger.js";
+import { azureRelayService } from "../azure-acs/azure-acs.service.js";
 import { AppError } from "../../common/errors/AppError.js";
 import { ErrorCodes } from "../../common/errors/errorCodes.js";
 import { auditService } from "../audit/audit.service.js";
@@ -324,6 +325,16 @@ export class DomainService {
       await this.publishRecords(await this.load(id, tenantId), context, "pending").catch((error: unknown) => {
         logger.warn({ error, domainId: id }, "Initial DNS publish failed; the synchronizer will retry");
       });
+    }
+    // Prepare the Azure relay for this domain (create it there, publish its
+    // proofs when DNS is managed here, start verification). Best-effort and
+    // non-blocking: it never fails or delays adding the domain, and the
+    // synchronizer repeats it until the domain can send.
+    if (azureRelayService.enabled()) {
+      const credentialId = dnsCredentialId;
+      void azureRelayService
+        .prepareDomain(domainName, dnsProvider !== "MANUAL" && credentialId ? () => dnsProviderService.zoneFor(credentialId, tenantId, domainName) : undefined)
+        .catch(() => undefined);
     }
     return this.get(id, tenantId);
   }
@@ -689,6 +700,9 @@ export class DomainService {
     }
 
     await this.retireExpiredKeys(domain);
+    // Keep the Azure relay moving (verify, then link) on every pass. Reads
+    // Azure's own state, never throws, and does nothing when it is off.
+    await azureRelayService.reconcile(domain.domainName);
     const reconciled = await this.reconcile(await this.load(domainId, tenantId), context);
     domain = reconciled.domain;
     if (reconciled.removed.length) await this.unpublishSpecs(domain, reconciled.removed, context, "Records no longer expected");
