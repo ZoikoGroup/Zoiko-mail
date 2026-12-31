@@ -161,6 +161,29 @@ export async function loadAssistantImage(id: string): Promise<Blob> {
   return res.blob();
 }
 
+/** What the check found: nothing to correct, or the corrected email as HTML for the composer's editor. */
+export type DraftCheck = { clean: true } | { clean: false; html: string };
+
+/**
+ * The Alet button in the composer: the email being written, checked. The
+ * draft is HTML as the editor holds it; `previous` is the version on screen
+ * when a different one is wanted; `mailboxId` the shared inbox the email goes
+ * out as. Nothing is saved, here or on the server.
+ */
+export function checkDraft(input: { draft: string; previous?: string; mailboxId?: string }): Promise<DraftCheck> {
+  return apiRequest<DraftCheck>("/assistant/check-draft", { method: "POST", body: input });
+}
+
+export interface SketchedEmail {
+  subject: string;
+  html: string;
+}
+
+/** Sketch: a complete email written from a description of it. Nothing is saved. */
+export function sketchEmail(input: { prompt: string; previous?: SketchedEmail; mailboxId?: string }): Promise<SketchedEmail> {
+  return apiRequest<SketchedEmail>("/assistant/sketch", { method: "POST", body: input });
+}
+
 export function renameAssistantConversation(id: string, title: string) {
   return apiRequest<{ id: string; title: string }>(`/assistant/conversations/${id}`, { method: "PATCH", body: { title } });
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
   Download,
@@ -711,6 +711,78 @@ function FileTile({ kind, large = false }: { kind: FileKind; large?: boolean }) 
   );
 }
 
+/** Whether what is typed now goes into a field. */
+function isTyping(): boolean {
+  const at = document.activeElement;
+  return at instanceof HTMLElement && (at.isContentEditable || at.tagName === "INPUT" || at.tagName === "TEXTAREA");
+}
+
+/** How long after loading the PDF viewer may still take the keyboard. */
+const VIEWER_SETTLES_MS = 1500;
+/** A pause in typing long enough to load it in. */
+const TYPING_PAUSE_MS = 1500;
+
+/**
+ * The browser's own PDF viewer, toolbar hidden: the first page at width.
+ *
+ * The viewer takes the keyboard once, when it has loaded, whatever the page
+ * says (tabindex and inert included). What was being typed into a reply then
+ * went to the thumbnail and was lost. So the keyboard goes straight back to
+ * where it was; and as a key pressed at that very moment would still be lost,
+ * the viewer does not load while someone is typing: `waiting` stands in for it
+ * until they pause.
+ */
+function PdfThumbnail({ url, waiting }: { url: string; waiting: ReactNode }) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const settled = useRef(false);
+  const [held, setHeld] = useState(false);
+  useEffect(() => {
+    let last = document.activeElement;
+    let timer: ReturnType<typeof setTimeout>;
+    const onFocus = (e: FocusEvent) => {
+      if (e.target !== frame.current) last = e.target as Element;
+    };
+    const onKey = () => {
+      if (settled.current || !isTyping()) return;
+      setHeld(true);
+      clearTimeout(timer);
+      timer = setTimeout(() => setHeld(false), TYPING_PAUSE_MS);
+    };
+    // The window loses the focus when a frame in it gets it. Handing it back
+    // has to wait until that is over: during the event the browser marks the
+    // field as active again, but the keys still go to the frame.
+    const giveBack = () => {
+      setTimeout(() => {
+        if (!frame.current || document.activeElement !== frame.current) return;
+        frame.current.blur();
+        window.focus();
+        if (last instanceof HTMLElement && last.isConnected) last.focus({ preventScroll: true });
+      });
+    };
+    document.addEventListener("focusin", onFocus);
+    document.addEventListener("keydown", onKey, true);
+    window.addEventListener("blur", giveBack);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("focusin", onFocus);
+      document.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("blur", giveBack);
+    };
+  }, []);
+  if (held) return <>{waiting}</>;
+  return (
+    <iframe
+      ref={frame}
+      src={`${url}#toolbar=0&navpanes=0&scrollbar=0&view=FitH`}
+      onLoad={() => setTimeout(() => (settled.current = frame.current !== null), VIEWER_SETTLES_MS)}
+      title=""
+      aria-hidden
+      tabIndex={-1}
+      className="pointer-events-none h-[calc(100%+40px)] w-[calc(100%+20px)] border-0 bg-white"
+    />
+  );
+}
+
 /** What a tile shows: a small picture of the file itself. */
 function TilePicture({ item, kind }: { item: PreviewItem; kind: FileKind }) {
   // Video and audio get an icon: loading them for a thumbnail costs too much.
@@ -749,14 +821,14 @@ function TilePicture({ item, kind }: { item: PreviewItem; kind: FileKind }) {
     case "image":
       return <img src={data.url} alt="" aria-hidden className="h-full w-full object-cover" />;
     case "pdf":
-      // The browser's own PDF viewer, toolbar hidden: the first page at width.
       return (
-        <iframe
-          src={`${data.url}#toolbar=0&navpanes=0&scrollbar=0&view=FitH`}
-          title=""
-          aria-hidden
-          tabIndex={-1}
-          className="pointer-events-none h-[calc(100%+40px)] w-[calc(100%+20px)] border-0 bg-white"
+        <PdfThumbnail
+          url={data.url!}
+          waiting={
+            <div className="flex h-full items-center justify-center">
+              <FileTile kind={kind} large />
+            </div>
+          }
         />
       );
     case "docx":
