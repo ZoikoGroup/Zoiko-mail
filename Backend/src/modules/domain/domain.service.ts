@@ -67,6 +67,30 @@ export interface AddDomainInput extends DomainConfigInput {
   domainName: string;
 }
 
+/**
+ * One row of the admin-curated DNS set delivered to ZoikoDomains. Fully
+ * editable in the admin UI; `purpose` is a free-form hint (e.g. MX, SPF, DKIM,
+ * DMARC, AUTOCONFIG) that ZoikoDomains maps onto its own record categories.
+ */
+export interface ServiceDnsRecord {
+  type: string;
+  name: string;
+  value: string;
+  priority: number | null;
+  purpose: string;
+}
+
+/** Build the editable starting set from the domain's generated records. */
+function seedServiceDns(records: DomainDnsRecord[]): ServiceDnsRecord[] {
+  return sortRecords(records).map((r) => ({
+    type: r.type,
+    name: r.name,
+    value: r.value,
+    priority: r.priority ?? null,
+    purpose: r.purpose,
+  }));
+}
+
 interface SyncOptions {
   trigger: DnsCheckTrigger;
   actorUserId?: string | null;
@@ -104,7 +128,9 @@ function sortRecords<T extends { purpose: DnsRecordPurpose; recordKey: string }>
  * ref are internal and stay here; the public key is already in `records`.
  */
 export function serializeDomain(domain: DomainDetail) {
-  const { records, dkimKeys, dnsCredential, ...rest } = domain;
+  // serviceDnsRecords/serviceDnsPublishedAt are served via the dedicated
+  // /service-dns endpoints, not in the general domain payload.
+  const { records, dkimKeys, dnsCredential, serviceDnsRecords: _sr, serviceDnsPublishedAt: _sp, ...rest } = domain;
   const sorted = sortRecords(records);
   const ready = readiness(sorted.map((record) => ({ purpose: record.purpose, required: record.required, state: record.state })));
   return {
@@ -228,6 +254,81 @@ export class DomainService {
 
   async get(domainId: string, tenantId: string) {
     return serializeDomain(await this.load(domainId, tenantId));
+  }
+
+  // ── ZoikoDomains service DNS (admin-curated, published all at once) ─────────
+
+  /** Admin view: the editable record set (seeded from generated records) + publish state. */
+  async getServiceDns(domainId: string, tenantId: string) {
+    const domain = await this.load(domainId, tenantId);
+    const stored = domain.serviceDnsRecords as ServiceDnsRecord[] | null;
+    return {
+      records: stored ?? seedServiceDns(domain.records),
+      published: Boolean(domain.serviceDnsPublishedAt),
+      publishedAt: domain.serviceDnsPublishedAt,
+      version: domain.serviceDnsVersion,
+    };
+  }
+
+  /** Admin: save edits. Clears the published stamp so the set must be re-submitted. */
+  async saveServiceDns(domainId: string, records: ServiceDnsRecord[], context: AuditContext) {
+    const domain = await this.load(domainId, context.tenantId);
+    await prisma.$transaction(async (tx) => {
+      await tx.mailDomain.update({
+        where: { id: domain.id, tenantId: context.tenantId },
+        data: { serviceDnsRecords: records as unknown as Prisma.InputJsonValue, serviceDnsPublishedAt: null },
+      });
+      await auditService.record({
+        tenantId: context.tenantId, actorUserId: context.userId, actorType: "ADMIN",
+        eventType: "DOMAIN_SERVICE_DNS_SAVED", targetType: "MailDomain", targetId: domain.id,
+        requestId: context.requestId, metadata: { count: records.length },
+      }, tx);
+    });
+    return { records, published: false, publishedAt: null as Date | null, version: domain.serviceDnsVersion };
+  }
+
+  /**
+   * Admin: the "Submit" — stamps publishedAt and bumps the version so ZoikoDomains
+   * gets the whole set at once. Can be called again any time to push an update.
+   */
+  async publishServiceDns(domainId: string, context: AuditContext) {
+    const domain = await this.load(domainId, context.tenantId);
+    const records = (domain.serviceDnsRecords as ServiceDnsRecord[] | null) ?? seedServiceDns(domain.records);
+    if (records.length === 0) {
+      throw new AppError("Add at least one DNS record before submitting", 400, ErrorCodes.VALIDATION_ERROR);
+    }
+    const publishedAt = new Date();
+    const version = domain.serviceDnsVersion + 1;
+    await prisma.$transaction(async (tx) => {
+      await tx.mailDomain.update({
+        where: { id: domain.id, tenantId: context.tenantId },
+        data: {
+          serviceDnsRecords: records as unknown as Prisma.InputJsonValue,
+          serviceDnsPublishedAt: publishedAt,
+          serviceDnsVersion: { increment: 1 },
+        },
+      });
+      await auditService.record({
+        tenantId: context.tenantId, actorUserId: context.userId, actorType: "ADMIN",
+        eventType: "DOMAIN_SERVICE_DNS_PUBLISHED", targetType: "MailDomain", targetId: domain.id,
+        requestId: context.requestId, metadata: { count: records.length, version },
+      }, tx);
+    });
+    return { records, published: true, publishedAt, version };
+  }
+
+  /** Service API: the published set, or empty when the admin has not submitted yet. */
+  async getPublishedServiceDns(domainId: string, tenantId: string) {
+    const domain = await this.load(domainId, tenantId);
+    if (!domain.serviceDnsPublishedAt) {
+      return { records: [] as ServiceDnsRecord[], published: false, publishedAt: null as Date | null, version: domain.serviceDnsVersion };
+    }
+    return {
+      records: (domain.serviceDnsRecords as ServiceDnsRecord[] | null) ?? [],
+      published: true,
+      publishedAt: domain.serviceDnsPublishedAt,
+      version: domain.serviceDnsVersion,
+    };
   }
 
   // ── creation ─────────────────────────────────────────────────────────────
