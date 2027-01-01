@@ -31,9 +31,9 @@ const STATE_CONFIG: Record<
       "This account has been disabled and can no longer be used to sign in. If you believe this is a mistake, contact support.",
   },
   MEMBERSHIP_SUSPENDED: {
-    title: "Your workspace access is suspended",
+    title: "Your email has been suspended",
     message:
-      "Your access to this workspace has been suspended by a workspace administrator. Please contact your workspace owner to restore access.",
+      "Your email access has been suspended. Please contact your admin to restore access.",
   },
   WORKSPACE_SUSPENDED: {
     title: "This workspace is suspended",
@@ -177,12 +177,10 @@ function AuthStatusInner() {
     );
   }
 
-  // Suspended/deleting workspace states show the workspace name.
+  // Workspace-level states show the workspace name (owner/admin facing). A suspended member
+  // (which includes ZoikoDomains-managed customers) must not see the internal workspace name.
   const showWorkspace =
-    (state === "MEMBERSHIP_SUSPENDED" ||
-      state === "WORKSPACE_SUSPENDED" ||
-      state === "WORKSPACE_DELETING") &&
-    workspace;
+    (state === "WORKSPACE_SUSPENDED" || state === "WORKSPACE_DELETING") && workspace;
   const showSupport = state === "ACCOUNT_SUSPENDED" || state === "ACCOUNT_DISABLED";
 
   return (

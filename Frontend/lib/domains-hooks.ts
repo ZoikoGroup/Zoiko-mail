@@ -6,20 +6,25 @@ import {
   addDomain,
   connectDnsProvider,
   deactivateDomain,
+  getServiceDns,
   isSettling,
   listDnsProviders,
   listDomainChecks,
   listDomains,
   publishDomain,
+  publishServiceDns,
   recheckDomain,
   removeDnsProvider,
   removeDomain,
   replaceDnsProviderSecret,
   rotateDkim,
+  saveServiceDns,
   updateDomain,
   verifyDnsProvider,
   type ConnectProviderInput,
   type DomainConfigInput,
+  type ServiceDnsRecord,
+  type ServiceDnsState,
 } from "./domains-api";
 
 /**
@@ -93,3 +98,31 @@ export const useReplaceDnsProviderSecret = () =>
   );
 export const useRemoveDnsProvider = () =>
   useInvalidating(({ credentialId, stepUpToken }: { credentialId: string; stepUpToken?: string }) => removeDnsProvider(credentialId, stepUpToken), [PROVIDERS]);
+
+// ── ZoikoDomains service DNS ──────────────────────────────────────────────────
+const serviceDnsKey = (domainId: string) => ["service-dns", domainId] as const;
+
+export function useServiceDns(domainId: string | null) {
+  return useQuery({
+    queryKey: serviceDnsKey(domainId ?? ""),
+    queryFn: () => getServiceDns(domainId!),
+    enabled: Boolean(domainId),
+    staleTime: 5_000,
+  });
+}
+
+export function useSaveServiceDns() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ domainId, records }: { domainId: string; records: ServiceDnsRecord[] }) => saveServiceDns(domainId, records),
+    onSuccess: (data: ServiceDnsState, { domainId }) => qc.setQueryData(serviceDnsKey(domainId), data),
+  });
+}
+
+export function usePublishServiceDns() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ domainId }: { domainId: string }) => publishServiceDns(domainId),
+    onSuccess: (data: ServiceDnsState, { domainId }) => qc.setQueryData(serviceDnsKey(domainId), data),
+  });
+}

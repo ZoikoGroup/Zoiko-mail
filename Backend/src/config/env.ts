@@ -97,6 +97,20 @@ export const envSchema = z.object({
    * authorisation, which is the capability matrix's job.
    */
   FEATURE_FLAGS: z.string().default(""),
+  // ── Service API (ZoikoDomains ↔ Zoiko Mail integration) ───────────────────
+  // Off by default. With it off, POST /api/v1/service/* returns 404 and no
+  // existing behaviour changes. Turn on only once a ServiceClient is seeded.
+  SERVICE_API_ENABLED: boolFlag("false"),
+  /** Lifetime of a minted service access token. Short: the client re-mints. */
+  SERVICE_API_TOKEN_EXPIRES_IN: z.string().regex(/^\d+[smhd]$/).default("10m"),
+  /**
+   * Signing key for service tokens, kept separate from the user-session key so
+   * a problem with one can never affect the other. Optional: when unset,
+   * service tokens fall back to JWT_ACCESS_SECRET, so leaving it out changes
+   * nothing. Set it (to a value different from JWT_ACCESS_SECRET) to isolate
+   * the two before enabling the service API in production.
+   */
+  SERVICE_API_JWT_SECRET: z.preprocess(blankAsUndefined, z.string().min(32).optional()),
   MAIL_PROVIDER_ENABLED: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
   IMAP_HOST: z.string().min(1).default("imap.secureserver.net"),
   IMAP_PORT: z.coerce.number().int().min(1).max(65535).default(993),
@@ -187,6 +201,20 @@ export const envSchema = z.object({
    * has queued wait rather than run.
    */
   STALWART_DELETE_ENABLED: boolFlag("false"),
+  // ── Azure Communication Services Email (relay domain automation) ─────────
+  /** Prepare Azure automatically when a domain or mailbox is added. Off by default. */
+  AZURE_ACS_ENABLED: boolFlag("false"),
+  AZURE_TENANT_ID: z.preprocess(blankAsUndefined, z.string().uuid().optional()),
+  /** The management identity (`zoiko-acs-admin`) — never the SMTP sending identity. */
+  AZURE_CLIENT_ID: z.preprocess(blankAsUndefined, z.string().uuid().optional()),
+  /** Secret-store reference holding that identity's client secret. */
+  AZURE_CLIENT_SECRET_REF: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/).default("azure-acs-client-secret"),
+  AZURE_SUBSCRIPTION_ID: z.preprocess(blankAsUndefined, z.string().uuid().optional()),
+  AZURE_RESOURCE_GROUP: z.preprocess(blankAsUndefined, z.string().regex(/^[\w.()-]{1,90}$/).optional()),
+  AZURE_EMAIL_SERVICE: z.preprocess(blankAsUndefined, z.string().regex(/^[\w-]{1,63}$/).optional()),
+  AZURE_COMM_SERVICE: z.preprocess(blankAsUndefined, z.string().regex(/^[\w-]{1,63}$/).optional()),
+  AZURE_ACS_API_VERSION: z.string().regex(/^\d{4}-\d{2}-\d{2}(-preview)?$/).default("2023-04-01"),
+  AZURE_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(60_000).default(20_000),
   MAIL_CLEANUP_INTERVAL_MS: z.coerce.number().int().min(1_000).default(30_000),
   /** How long a worker may hold a cleanup task before another may take it over. */
   MAIL_CLEANUP_LEASE_MS: z.coerce.number().int().min(10_000).default(300_000),
@@ -287,6 +315,12 @@ export const envSchema = z.object({
     .regex(/^[a-z0-9.-]+:\d{1,5}(,[a-z0-9.-]+:\d{1,5})*$/i, "use host:priority[,host:priority]")
     .default("mail.zoikomail.com:10"),
   DNS_SPF_INCLUDE: z.string().regex(/^[a-z0-9._-]+$/i).default("_spf.zoikomail.com"),
+  /**
+   * Comma-separated extra SPF includes for the same record, e.g.
+   * `spf.protection.outlook.com` when Azure Communication Services is the relay
+   * (Azure's SPF proof needs it, and a domain may publish only one SPF record).
+   */
+  DNS_SPF_EXTRA_INCLUDES: z.string().regex(/^([a-z0-9._-]+(,[a-z0-9._-]+)*)?$/i, "comma-separated hostnames").default(""),
   /** How the generated SPF record ends. ~all is the safe default while a domain migrates. */
   DNS_SPF_ALL: z.enum(["~all", "-all"]).default("~all"),
   DNS_DKIM_SELECTOR_PREFIX: z.string().regex(/^[a-z][a-z0-9]{0,15}$/).default("zm"),
@@ -380,6 +414,11 @@ export const envSchema = z.object({
   if (value.JWT_ACCESS_SECRET === value.JWT_REFRESH_SECRET) {
     context.addIssue({ code: "custom", path: ["JWT_REFRESH_SECRET"], message: "must differ from JWT_ACCESS_SECRET" });
   }
+  // The point of a separate service key is isolation; reusing the access key
+  // defeats it. Only checked when one is actually set.
+  if (value.SERVICE_API_JWT_SECRET && value.SERVICE_API_JWT_SECRET === value.JWT_ACCESS_SECRET) {
+    context.addIssue({ code: "custom", path: ["SERVICE_API_JWT_SECRET"], message: "must differ from JWT_ACCESS_SECRET" });
+  }
   // Caught at start-up, rather than by a visitor whose request is refused.
   const aletNeeds: Record<string, boolean> = {
     PUBLIC_ALET_SESSION_MINUTES: value.PUBLIC_ALET_FORMS.length > 0 || value.PUBLIC_ALET_FEEDBACK_ENABLED || value.PUBLIC_ALET_AI_ENABLED,
@@ -446,6 +485,11 @@ export const envSchema = z.object({
   if (value.RELAY_ENABLED) {
     for (const key of ["RELAY_SMTP_HOST", "RELAY_SMTP_USERNAME", "RELAY_SMTP_PASSWORD"] as const) {
       if (!value[key]) context.addIssue({ code: "custom", path: [key], message: "is required when RELAY_ENABLED=true" });
+    }
+  }
+  if (value.AZURE_ACS_ENABLED) {
+    for (const key of ["AZURE_TENANT_ID", "AZURE_CLIENT_ID", "AZURE_SUBSCRIPTION_ID", "AZURE_RESOURCE_GROUP", "AZURE_EMAIL_SERVICE", "AZURE_COMM_SERVICE"] as const) {
+      if (!value[key]) context.addIssue({ code: "custom", path: [key], message: "is required when AZURE_ACS_ENABLED=true" });
     }
   }
   if (value.STALWART_ENABLED) {

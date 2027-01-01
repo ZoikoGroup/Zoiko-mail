@@ -14,6 +14,8 @@ import { env } from "../../config/env.js";
 export interface PlatformDnsConfig {
   mxHosts: Array<{ host: string; priority: number }>;
   spfInclude: string;
+  /** Further senders authorised in the same SPF record (a domain may have only one). Platform include stays first. */
+  spfExtraIncludes?: string[];
   spfAll: "~all" | "-all";
   dmarcRua: string | null;
   autoconfigHost: string | null;
@@ -27,6 +29,7 @@ export function platformDnsConfig(): PlatformDnsConfig {
       return { host: normalizeHost(host ?? ""), priority: Number(priority) };
     }),
     spfInclude: env.DNS_SPF_INCLUDE.toLowerCase(),
+    spfExtraIncludes: env.DNS_SPF_EXTRA_INCLUDES.split(",").map((v) => v.trim().toLowerCase()).filter(Boolean),
     spfAll: env.DNS_SPF_ALL,
     dmarcRua: env.DNS_DMARC_RUA ?? null,
     autoconfigHost: env.DNS_AUTOCONFIG_HOST ? normalizeHost(env.DNS_AUTOCONFIG_HOST) : null,
@@ -74,7 +77,9 @@ export function fqdnFor(name: string, domainName: string): string {
 }
 
 export function spfValue(config: PlatformDnsConfig): string {
-  return `v=spf1 include:${config.spfInclude} ${config.spfAll}`;
+  // The platform include comes first: the verifier reads the first include.
+  const includes = [config.spfInclude, ...(config.spfExtraIncludes ?? []).filter((v) => v !== config.spfInclude)];
+  return `v=spf1 ${includes.map((v) => `include:${v}`).join(" ")} ${config.spfAll}`;
 }
 
 export function dkimValue(publicKey: string): string {

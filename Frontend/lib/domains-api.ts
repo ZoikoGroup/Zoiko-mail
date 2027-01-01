@@ -212,6 +212,34 @@ export async function listDomainChecks(domainId: string): Promise<DomainCheck[]>
   return (await apiRequest<{ checks: DomainCheck[] }>(`/domains/${domainId}/checks`)).checks;
 }
 
+// ── ZoikoDomains service DNS: the admin-curated set sent to ZoikoDomains ──────
+
+/** One editable record delivered to ZoikoDomains. `purpose` is a free-form hint. */
+export interface ServiceDnsRecord {
+  type: "MX" | "TXT" | "CNAME";
+  name: string;
+  value: string;
+  priority: number | null;
+  purpose: string;
+}
+
+export interface ServiceDnsState {
+  records: ServiceDnsRecord[];
+  published: boolean;
+  publishedAt: string | null;
+  version: number;
+}
+
+export const getServiceDns = (domainId: string) =>
+  apiRequest<ServiceDnsState>(`/domains/${domainId}/service-dns`);
+
+export const saveServiceDns = (domainId: string, records: ServiceDnsRecord[]) =>
+  apiRequest<ServiceDnsState>(`/domains/${domainId}/service-dns`, { method: "PUT", body: { records } });
+
+/** The "Submit": delivers the whole set to ZoikoDomains at once and bumps the version. */
+export const publishServiceDns = (domainId: string) =>
+  apiRequest<ServiceDnsState>(`/domains/${domainId}/service-dns/publish`, { method: "POST" });
+
 export const downloadZoneFile = (domain: Pick<DomainDetail, "id" | "domainName">) =>
   apiDownload(`/domains/${domain.id}/zone-file`, `${domain.domainName}.zone`);
 

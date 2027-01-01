@@ -55,5 +55,21 @@ export const replaceProviderSecretSchema = z
   .strict()
   .refine((value) => Boolean(value.apiToken || (value.apiKey && value.apiSecret)), "Enter the new API token");
 
+/**
+ * Admin-curated DNS records delivered to ZoikoDomains. Fully editable, so the
+ * only constraints are a valid record type and bounded, non-empty values.
+ */
+const serviceDnsRecord = z.object({
+  type: z.enum(["MX", "TXT", "CNAME"]),
+  name: z.string().trim().min(1).max(253),
+  value: z.string().trim().min(1).max(2048),
+  priority: z.number().int().min(0).max(65535).nullable().optional().default(null),
+  purpose: z.string().trim().max(40).optional().default(""),
+}).strict();
+
+export const saveServiceDnsSchema = z.object({
+  records: z.array(serviceDnsRecord).max(100),
+}).strict();
+
 /** Cursor pagination — API §4. Shared so every list answers the same way. */
 export { paginationQuerySchema as listQuerySchema } from "../../common/utils/pagination.js";

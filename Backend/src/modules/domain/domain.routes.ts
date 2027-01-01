@@ -9,6 +9,7 @@ import {
   domainIdSchema,
   listQuerySchema,
   replaceProviderSecretSchema,
+  saveServiceDnsSchema,
   updateDomainSchema,
 } from "./domain.schema.js";
 import { domainService } from "./domain.service.js";
@@ -71,6 +72,17 @@ domainRouter.patch("/:domainId", validate(domainIdSchema, "params"), validate(up
 domainRouter.get("/:domainId/records", validate(domainIdSchema, "params"), asyncHandler(async (req, res) => {
   const domain = await domainService.get(domainId(req), req.tenantContext!.tenantId);
   sendSuccess(res, 200, { records: domain.records, readiness: domain.readiness }, req.requestId);
+}));
+// ── ZoikoDomains service DNS: admin edits the set, then Submits; the whole
+// set is delivered to ZoikoDomains at once (never partially). ──
+domainRouter.get("/:domainId/service-dns", validate(domainIdSchema, "params"), asyncHandler(async (req, res) => {
+  sendSuccess(res, 200, await domainService.getServiceDns(domainId(req), req.tenantContext!.tenantId), req.requestId);
+}));
+domainRouter.put("/:domainId/service-dns", validate(domainIdSchema, "params"), validate(saveServiceDnsSchema), asyncHandler(async (req, res) => {
+  sendSuccess(res, 200, await domainService.saveServiceDns(domainId(req), req.body.records, ctx(req)), req.requestId);
+}));
+domainRouter.post("/:domainId/service-dns/publish", validate(domainIdSchema, "params"), asyncHandler(async (req, res) => {
+  sendSuccess(res, 200, await domainService.publishServiceDns(domainId(req), ctx(req)), req.requestId);
 }));
 domainRouter.get("/:domainId/zone-file", validate(domainIdSchema, "params"), asyncHandler(async (req, res) => {
   const { domainName, content } = await domainService.zoneFile(domainId(req), req.tenantContext!.tenantId);
