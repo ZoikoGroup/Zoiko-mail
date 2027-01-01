@@ -148,8 +148,11 @@ export function routeAuthState(
     href = "/select-workspace";
   } else if (data.state === "ACCOUNT_SUSPENDED" || data.state === "ACCOUNT_DISABLED") {
     href = `/auth-status?state=${data.state}`;
+  } else if (data.state === "MEMBERSHIP_SUSPENDED") {
+    // A suspended member (incl. ZoikoDomains-managed customers) must not see the internal
+    // workspace name — not on the page and not in the URL.
+    href = `/auth-status?state=${data.state}`;
   } else if (
-    data.state === "MEMBERSHIP_SUSPENDED" ||
     data.state === "WORKSPACE_SUSPENDED" ||
     data.state === "WORKSPACE_DELETING"
   ) {

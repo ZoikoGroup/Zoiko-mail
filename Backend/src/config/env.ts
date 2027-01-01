@@ -97,6 +97,20 @@ export const envSchema = z.object({
    * authorisation, which is the capability matrix's job.
    */
   FEATURE_FLAGS: z.string().default(""),
+  // ── Service API (ZoikoDomains ↔ Zoiko Mail integration) ───────────────────
+  // Off by default. With it off, POST /api/v1/service/* returns 404 and no
+  // existing behaviour changes. Turn on only once a ServiceClient is seeded.
+  SERVICE_API_ENABLED: boolFlag("false"),
+  /** Lifetime of a minted service access token. Short: the client re-mints. */
+  SERVICE_API_TOKEN_EXPIRES_IN: z.string().regex(/^\d+[smhd]$/).default("10m"),
+  /**
+   * Signing key for service tokens, kept separate from the user-session key so
+   * a problem with one can never affect the other. Optional: when unset,
+   * service tokens fall back to JWT_ACCESS_SECRET, so leaving it out changes
+   * nothing. Set it (to a value different from JWT_ACCESS_SECRET) to isolate
+   * the two before enabling the service API in production.
+   */
+  SERVICE_API_JWT_SECRET: z.preprocess(blankAsUndefined, z.string().min(32).optional()),
   MAIL_PROVIDER_ENABLED: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
   IMAP_HOST: z.string().min(1).default("imap.secureserver.net"),
   IMAP_PORT: z.coerce.number().int().min(1).max(65535).default(993),
@@ -399,6 +413,11 @@ export const envSchema = z.object({
 }).superRefine((value, context) => {
   if (value.JWT_ACCESS_SECRET === value.JWT_REFRESH_SECRET) {
     context.addIssue({ code: "custom", path: ["JWT_REFRESH_SECRET"], message: "must differ from JWT_ACCESS_SECRET" });
+  }
+  // The point of a separate service key is isolation; reusing the access key
+  // defeats it. Only checked when one is actually set.
+  if (value.SERVICE_API_JWT_SECRET && value.SERVICE_API_JWT_SECRET === value.JWT_ACCESS_SECRET) {
+    context.addIssue({ code: "custom", path: ["SERVICE_API_JWT_SECRET"], message: "must differ from JWT_ACCESS_SECRET" });
   }
   // Caught at start-up, rather than by a visitor whose request is refused.
   const aletNeeds: Record<string, boolean> = {

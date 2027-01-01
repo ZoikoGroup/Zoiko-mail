@@ -33,10 +33,15 @@ import { calendarRouter } from "../modules/calendar/calendar.routes.js";
 import { workGraphRouter } from "../modules/workgraph/workgraph.routes.js";
 import { publicAletStaffRouter } from "../modules/public-alet/public-alet.staff.routes.js";
 import { bookingPublicRouter } from "../modules/calendar/booking-public.routes.js";
+import { serviceRouter } from "../modules/service/service.routes.js";
 
 const apiRouter = Router();
 
 apiRouter.use("/auth", authRouter);
+// Machine surface for the ZoikoDomains integration. Dark unless
+// SERVICE_API_ENABLED is set (see service.routes.ts) — mounting is a no-op
+// while the flag is off.
+apiRouter.use("/service", serviceRouter);
 // Admin-console aggregates. Mounted at /admin so the console's own reads are
 // grouped, rather than hanging a dashboard off /tenants alongside the tenant
 // resource itself.

@@ -1,6 +1,6 @@
 import type { MembershipRole, PlatformRole } from "@prisma/client";
 
-export type TokenType = "access" | "refresh" | "pending" | "platform" | "selection" | "step-up";
+export type TokenType = "access" | "refresh" | "pending" | "platform" | "selection" | "step-up" | "service";
 
 /**
  * The one workspace a session may act in.
@@ -216,6 +216,34 @@ export interface MfaChallengeTokenPayload {
   remember?: boolean;
 }
 
+/**
+ * A machine caller's short-lived token (ZoikoDomains integration). Carries the
+ * admin workspace membership it acts as, and the scopes it was granted. Minted
+ * by POST /service/auth/token and verified against a live, active ServiceClient
+ * row on every request. Not wired to any tenant route in this phase.
+ */
+export interface ServiceTokenPayload {
+  /** ServiceClient.clientId (the public identifier). */
+  sub: string;
+  /** ServiceClient.id (the row), re-checked for active status on each request. */
+  serviceClientId: string;
+  tenantId: string;
+  membershipId: string;
+  scopes: string[];
+  type: "service";
+  jti: string;
+}
+
+/** Populated on req.serviceAuth by `serviceAuthenticate`. */
+export interface ServiceAuthContext {
+  serviceClientId: string;
+  clientId: string;
+  tenantId: string;
+  membershipId: string;
+  scopes: string[];
+  type: "service";
+}
+
 /** Populated on req.auth by `authenticate` — always a tenant-scoped access token. */
 export interface AuthContext {
   sub: string;
@@ -297,6 +325,7 @@ declare global {
     interface Request {
       requestId: string;
       auth?: AuthContext;
+      serviceAuth?: ServiceAuthContext;
       platformAuth?: PlatformAuthContext;
       tenantContext?: TenantContextData;
       staffAuth?: StaffAuthContext;
