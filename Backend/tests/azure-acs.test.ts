@@ -25,7 +25,7 @@ const CONFIG = {
 
 interface FakeDomain { states: Record<string, string>; senders: Set<string> }
 
-function fakeArm(opts: { failLinkPatch?: boolean } = {}) {
+function fakeArm(opts: { failLinkPatch?: boolean; apexAsDomain?: boolean } = {}) {
   const domains = new Map<string, FakeDomain>();
   let linked: string[] = ["/subscriptions/x/existing/domains/keep.example"];
   const calls: Array<{ method: string; path: string; body: any; auth: string | null }> = [];
@@ -55,8 +55,8 @@ function fakeArm(opts: { failLinkPatch?: boolean } = {}) {
             properties: {
               provisioningState: "Succeeded",
               verificationRecords: {
-                Domain: { type: "TXT", name: "@", value: `ms-domain-verification=${name}`, ttl: 3600 },
-                SPF: { type: "TXT", name: "@", value: "v=spf1 include:spf.protection.outlook.com -all", ttl: 3600 },
+                Domain: { type: "TXT", name: opts.apexAsDomain ? name : "@", value: `ms-domain-verification=${name}`, ttl: 3600 },
+                SPF: { type: "TXT", name: opts.apexAsDomain ? name : "@", value: "v=spf1 include:spf.protection.outlook.com -all", ttl: 3600 },
                 DKIM: { type: "CNAME", name: "selector1-azurecomm-prod-net._domainkey", value: "k1.example.net", ttl: 3600 },
                 DKIM2: { type: "CNAME", name: "selector2-azurecomm-prod-net._domainkey", value: "k2.example.net", ttl: 3600 },
               },
@@ -96,7 +96,7 @@ function fakeArm(opts: { failLinkPatch?: boolean } = {}) {
     verify: (name: string, ...types: string[]) => { for (const t of types) domains.get(name)!.states[t] = "Verified"; } };
 }
 
-function setup(opts: { failLinkPatch?: boolean; enabled?: boolean } = {}) {
+function setup(opts: { failLinkPatch?: boolean; enabled?: boolean; apexAsDomain?: boolean } = {}) {
   const arm = fakeArm(opts);
   const client = new AzureAcsClient({ enabled: opts.enabled ?? true, config: CONFIG, token: async () => "tok", fetch: arm.fetchImpl });
   return { arm, client, service: new AzureRelayService(client) };
@@ -267,6 +267,20 @@ describe("AzureRelayService", () => {
   it("does not claim a heal for an unlinked domain that is still unverified", async () => {
     const { service } = setup();
     expect(await service.healFromRelayError({ response: "501 5.1.7 sender domain has not been linked" }, "info@new.example")).toBe(false);
+  });
+});
+
+describe("record host names", () => {
+  it("does not double the domain when Azure names the apex record with the domain itself", async () => {
+    const { service } = setup({ apexAsDomain: true });
+    const records = await service.relayRecords("noxxchicken.co.uk");
+    expect(records.find((r) => r.purpose === "Domain")!.fqdn).toBe("noxxchicken.co.uk");
+    expect(records.find((r) => r.purpose === "SPF")!.fqdn).toBe("noxxchicken.co.uk");
+    expect(records.find((r) => r.purpose === "DKIM")!.fqdn).toBe("selector1-azurecomm-prod-net._domainkey.noxxchicken.co.uk");
+  });
+  it("still handles an @ apex", async () => {
+    const { service } = setup();
+    expect((await service.relayRecords("a.example")).find((r) => r.purpose === "Domain")!.fqdn).toBe("a.example");
   });
 });
 
