@@ -173,6 +173,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
     keywords: "ai assistant summarise summarize draft reply chat",
     body: [
       "Alet is the built-in assistant. Ask it to summarise a long thread, draft a reply or find what you agreed with someone. You can attach a file for it to read.",
+      "Compose Email, under each answer, opens that answer as a new email. Add who it goes to, change what you like, and send it.",
       "Alet only reads mail in mailboxes where AI is turned on. Its suggestions are drafts for you to check; it never sends anything on its own.",
     ],
   },

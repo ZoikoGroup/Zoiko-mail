@@ -52,6 +52,7 @@ Contacts (Contacts in the left rail)
 
 Alet (this assistant)
 - Chats are private to the person who wrote them and are saved under Recent chats; they can be renamed and deleted.
+- Compose Email button under each of Alet's answers: opens that answer in the composer as a new email, over the chat, with its subject filled in when the answer has one. The user adds recipients, edits it and sends it; no copying and pasting is needed.
 - Alet cannot see the user's mailbox, calendar, contacts or files and cannot send email or change settings.
 
 Administration (Admin and Owner consoles)
