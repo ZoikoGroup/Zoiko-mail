@@ -88,6 +88,12 @@ export function useMemberShell() {
       }, 250);
     }, [qc, addToast]),
 
+    // A colleague read a message of ours: only where that shows is re-read.
+    MAIL_READ: useCallback((e: SSEEvent) => {
+      void qc.invalidateQueries({ queryKey: ["mail", "read-receipts", e.payload?.messageId] });
+      void qc.invalidateQueries({ queryKey: ["mail", "list", "SENT"] });
+    }, [qc]),
+
     AI_EXTRACTION_DONE: useCallback((e: SSEEvent) => {
       qc.invalidateQueries({ queryKey: ["ai", "actions"] });
       const count = e.payload?.actionCount ?? 0;

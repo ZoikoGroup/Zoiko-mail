@@ -206,6 +206,44 @@ test.describe("workspace settings save", () => {
     await expect(domain).toHaveValue("acme.com");
   });
 
+  test("switches read receipts on, apart from the form, and shows a refusal", async ({ page }) => {
+    const stub = await stubTenant(page, initial);
+    await signInAsAdmin(page);
+    let readReceipts = false;
+    let refuse = false;
+    const sent: unknown[] = [];
+    await page.route(`${API}/tenants/settings/general`, async (route) => {
+      if (route.request().method() === "PATCH") {
+        sent.push(route.request().postDataJSON());
+        if (refuse) {
+          return route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ success: false, error: { code: "FORBIDDEN", message: "Not allowed" } }) });
+        }
+        readReceipts = (route.request().postDataJSON() as { readReceipts: boolean }).readReceipts;
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ success: true, data: { emailNotifications: true, digestFrequency: "daily", theme: "system", readReceipts, timezone: "UTC", language: "en" } }),
+      });
+    });
+
+    await page.goto("/admin/settings");
+    const toggle = page.getByRole("switch", { name: "Show senders when colleagues read their mail" });
+    await expect(toggle).toHaveAttribute("aria-checked", "false", { timeout: 60_000 });
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-checked", "true");
+    await page.reload();
+    await expect(toggle).toHaveAttribute("aria-checked", "true", { timeout: 60_000 });
+
+    // Refused: the switch goes back to what is stored, and says so.
+    refuse = true;
+    await toggle.click();
+    await expect(page.getByText("Could not save your change")).toBeVisible();
+    await expect(toggle).toHaveAttribute("aria-checked", "true");
+    expect(sent).toEqual([{ readReceipts: true }, { readReceipts: false }]);
+    expect(stub.patches).toHaveLength(0);
+  });
+
   test("discards an edit without sending anything", async ({ page }) => {
     const stub = await stubTenant(page, initial);
     await signInAsAdmin(page);

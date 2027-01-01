@@ -32,6 +32,8 @@ export const updateGeneralSettingsSchema = z
     emailNotifications: z.boolean().optional(),
     digestFrequency: z.enum(["daily", "weekly", "none"]).optional(),
     theme: z.enum(["light", "dark", "system"]).optional(),
+    /** Senders see when colleagues first read their messages. */
+    readReceipts: z.boolean().optional(),
   })
   .refine((value) => Object.keys(value).length > 0, {
     message: "At least one general setting is required",

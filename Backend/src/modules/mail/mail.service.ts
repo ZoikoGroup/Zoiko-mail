@@ -18,6 +18,7 @@ import {
 } from "../message/message.utils.js";
 import { deliveryProtectionService } from "../delivery-protection/delivery-protection.service.js";
 import { sharedMailboxService } from "./shared-mailbox.service.js";
+import { readReceiptsService } from "./read-receipts.service.js";
 import { participantService } from "../participant/participant.service.js";
 import { jobService } from "../job/job.service.js";
 import { sseManager } from "../../common/sse/sse.manager.js";
@@ -174,14 +175,18 @@ const messageInclude = {
   author: { select: { id: true, email: true, displayName: true } },
 } satisfies Prisma.EmailMessageInclude;
 
+/**
+ * One row per person. An address in more than one field is kept in the first
+ * of To, Cc, Bcc: it would otherwise be mailed, and counted against the
+ * sending limits, twice.
+ */
 function recipientRows(input: CreateDraftInput | UpdateDraftInput) {
   if (!input.recipients) return undefined;
   const seen = new Set<string>();
   return (["to", "cc", "bcc"] as const).flatMap((key) =>
     input.recipients![key].flatMap((email) => {
-      const uniqueKey = `${key}:${email}`;
-      if (seen.has(uniqueKey)) return [];
-      seen.add(uniqueKey);
+      if (seen.has(email)) return [];
+      seen.add(email);
       return [{ email, type: key.toUpperCase() as RecipientType }];
     })
   );
@@ -325,6 +330,40 @@ export class MailService {
       where: { tenantId, ...reachable, user: { email: { equals: email, mode: "insensitive" }, status: "ACTIVE" } },
       select: membershipSelect,
     });
+  }
+
+  /**
+   * Which of these (lowercase) addresses internalRecipient would deliver
+   * inside the workspace, for a whole list at once. The same three keys:
+   * mailbox address, alias, sign-in email.
+   */
+  async internalAddresses(tenantId: string, emails: string[]): Promise<Set<string>> {
+    if (emails.length === 0) return new Set();
+    const reachable = { status: "ACTIVE" as const, user: { status: "ACTIVE" as const } };
+    const [mailboxes, aliases, members] = await Promise.all([
+      prisma.mailbox.findMany({
+        where: { tenantId, address: { in: emails, mode: "insensitive" }, membershipId: { not: null }, membership: reachable },
+        select: { address: true },
+      }),
+      prisma.alias.findMany({
+        where: {
+          tenantId,
+          status: "ACTIVE",
+          address: { in: emails, mode: "insensitive" },
+          mailbox: { membershipId: { not: null }, membership: reachable },
+        },
+        select: { address: true },
+      }),
+      prisma.tenantMembership.findMany({
+        where: { tenantId, status: "ACTIVE", user: { email: { in: emails, mode: "insensitive" }, status: "ACTIVE" } },
+        select: { user: { select: { email: true } } },
+      }),
+    ]);
+    return new Set(
+      [...mailboxes.map((m) => m.address), ...aliases.map((a) => a.address), ...members.map((m) => m.user.email)].map((address) =>
+        address.toLowerCase()
+      )
+    );
   }
 
   /**
@@ -1416,9 +1455,13 @@ export class MailService {
       }),
       prisma.mailboxMessage.count({ where }),
     ]);
+    const receipts = filters.folder === "SENT"
+      ? await readReceiptsService.summaries(items.map((item) => item.messageId), context)
+      : null;
     return {
       items: items.map((item) => ({
         ...item,
+        ...(receipts ? { readReceipt: receipts.get(item.messageId) ?? null } : {}),
         labels: item.labels.map((entry) => entry.label),
         message: toListMessage(item.message, context.userId),
       })),
@@ -1530,6 +1573,8 @@ export class MailService {
       address: mailbox.address,
       storageUsed: Number(mailbox.storageUsed),
       storageLimit: Number(mailbox.storageLimit),
+      // So a member can be told that senders see when they read a message.
+      readReceipts: await readReceiptsService.enabled(context.tenantId),
     };
   }
 
@@ -1621,7 +1666,10 @@ export class MailService {
     }
     // Moving OUT of spam always goes through "folder: INBOX" above, which
     // already allows it — SPAM is in the restore-eligible set here too.
-    return prisma.$transaction(async (tx) => {
+    const { updated, reads } = await prisma.$transaction(async (tx) => {
+      const reads = input.isRead
+        ? await readReceiptsService.recordFirstRead(tx, context, mailbox, [messageId])
+        : [];
       const updated = await tx.mailboxMessage.update({
         where: { id: item.id, tenantId: context.tenantId },
         data: {
@@ -1635,8 +1683,10 @@ export class MailService {
         ...(input.isStarred !== undefined ? { isStarred: input.isStarred } : {}),
         ...(input.folder !== undefined ? { folder: input.folder } : {}),
       });
-      return updated;
+      return { updated, reads };
     });
+    readReceiptsService.announce(context.tenantId, reads);
+    return updated;
   }
 
   async bulkAction(input: BulkMailboxActionInput, context: MailContext) {
@@ -1675,7 +1725,10 @@ export class MailService {
                     : input.action === "NOT_SPAM" ? { folder: "INBOX" }
                       : { folder: "INBOX" };
 
-    return prisma.$transaction(async (tx) => {
+    const { result, reads } = await prisma.$transaction(async (tx) => {
+      const reads = input.action === "MARK_READ"
+        ? await readReceiptsService.recordFirstRead(tx, context, mailbox, input.messageIds)
+        : [];
       const result = await tx.mailboxMessage.updateMany({
         where: {
           tenantId: context.tenantId,
@@ -1689,8 +1742,10 @@ export class MailService {
         affectedCount: result.count,
         messageIds: input.messageIds,
       });
-      return { action: input.action, affectedCount: result.count };
+      return { result, reads };
     });
+    readReceiptsService.announce(context.tenantId, reads);
+    return { action: input.action, affectedCount: result.count };
   }
 
   async listLabels(context: MailContext) {

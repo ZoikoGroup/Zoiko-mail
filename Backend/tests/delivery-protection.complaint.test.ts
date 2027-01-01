@@ -105,6 +105,50 @@ describe("a spam complaint suppresses the recipient", () => {
     expect(mailbox.sendSuspensionReason).toBe("Complaint threshold exceeded");
   });
 
+  it.each([
+    ["BOUNCED", { bounceCount: 1, complaintCount: 0 }],
+    ["COMPLAINED", { bounceCount: 0, complaintCount: 1 }],
+  ])("counts %s against the shared mailbox a message was sent from, not its author's own", async (eventType, counts) => {
+    const owner = await registerUser(app, { email: `shared-signal-${Date.now()}@zoiko.test` });
+    await allowSending(owner.accessToken);
+    const accountId = `shared-signal-${eventType}`;
+    await providerAccount(owner, accountId);
+    // A personal send first, so the author has a mailbox that could be blamed.
+    await sendTo(owner.accessToken, "fine@example.test", 200);
+    const shared = await request(app).post("/api/v1/mail/admin/shared-mailboxes")
+      .set(authHeader(owner.accessToken))
+      .send({ address: `sales-${Date.now()}@acme.test`, type: "SHARED" }).expect(201);
+    const mailboxId = shared.body.data.id as string;
+    await request(app).post(`/api/v1/mail/admin/shared-mailboxes/${mailboxId}/assignees`)
+      .set(authHeader(owner.accessToken))
+      .send({ membershipId: owner.membershipId, canRead: true, canSend: true }).expect(200);
+    // New shared mailboxes open in the Member console only; this session is the Owner's.
+    await prisma.mailbox.update({ where: { id: mailboxId }, data: { workspaces: ["MEMBER", "OWNER"] } });
+    const draft = await request(app).post("/api/v1/mail/drafts").set(authHeader(owner.accessToken))
+      .send({ subject: "From sales", sendAsMailboxId: mailboxId, recipients: { to: ["gone@example.test"] } }).expect(201);
+    await request(app).post(`/api/v1/mail/drafts/${draft.body.data.id}/send`)
+      .set(authHeader(owner.accessToken)).expect(200);
+
+    const recipient = await prisma.messageRecipient.findFirstOrThrow({
+      where: { tenantId: owner.tenantId, messageId: draft.body.data.id },
+    });
+    await connectorService.receiveEvent("GMAIL", {
+      providerEventId: `event-${accountId}`,
+      providerAccountId: accountId,
+      eventType,
+      resourceType: "RECIPIENT",
+      resourceId: recipient.id,
+      occurredAt: new Date().toISOString(),
+    });
+    expect(await connectorService.processNextEvent()).toMatchObject({ status: "PROCESSED" });
+
+    const team = await prisma.mailbox.findUniqueOrThrow({ where: { id: mailboxId } });
+    expect(team).toMatchObject({ externalSentCount: 1, ...counts });
+    expect(team.sendSuspendedAt).not.toBeNull();
+    const own = await prisma.mailbox.findUniqueOrThrow({ where: { membershipId: owner.membershipId } });
+    expect(own).toMatchObject({ externalSentCount: 1, bounceCount: 0, complaintCount: 0, sendSuspendedAt: null });
+  });
+
   it("refuses a later send to the complainant the same way it refuses a bounced address", async () => {
     const owner = await registerUser(app, { email: `complaint-resend-${Date.now()}@zoiko.test` });
     await complaintFrom(owner, "no-more@example.test", "complaint-account-3");

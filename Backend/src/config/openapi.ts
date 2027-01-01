@@ -238,8 +238,9 @@ export const openApiDocument = {
             emailNotifications: { type: "boolean" },
             digestFrequency: { type: "string", enum: ["daily", "weekly", "none"] },
             theme: { type: "string", enum: ["light", "dark", "system"] },
+            readReceipts: { type: "boolean", description: "Show senders when colleagues first read their messages. Off by default; nothing is recorded while off." },
           },
-          anyOf: [{ required: ["emailNotifications"] }, { required: ["digestFrequency"] }, { required: ["theme"] }],
+          anyOf: [{ required: ["emailNotifications"] }, { required: ["digestFrequency"] }, { required: ["theme"] }, { required: ["readReceipts"] }],
         }),
         responses: {
           "200": ok("General settings updated"),
@@ -1037,6 +1038,7 @@ export const openApiDocument = {
     "/api/v1/delivery-protection/mailboxes/{mailboxId}/warmup/evaluate": {
       post: {
         tags: ["Delivery Protection"], summary: "Promote a mailbox that meets clean-sending thresholds",
+        description: "Eligible mailboxes are also promoted automatically every hour. Each stage needs a minimum time (2, 3, then 5 days), a minimum number of outside recipients sent to during it (10, 25, then 50), at most 2% bounces and 0.05% complaints, and sending not suspended.",
         security: bearer,
         parameters: [{ name: "mailboxId", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
         responses: { "200": ok("Mailbox promoted"), "409": { $ref: "#/components/responses/Conflict" } },
@@ -1249,6 +1251,14 @@ export const openApiDocument = {
         tags: ["Mail"], summary: "List delivery events for a message authored by the current user", security: bearer,
         parameters: [{ name: "messageId", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
         responses: { "200": ok("Delivery events returned"), "404": { $ref: "#/components/responses/NotFound" } },
+      },
+    },
+    "/api/v1/mail/{messageId}/read-receipts": {
+      get: {
+        tags: ["Mail"], summary: "When each colleague first read a message sent by the current user", security: bearer,
+        operationId: "listReadReceipts",
+        parameters: [{ name: "messageId", in: "path", required: true, schema: { type: "string", format: "uuid" } }],
+        responses: { "200": ok("Read receipts returned; enabled is false when the workspace has them off"), "404": { $ref: "#/components/responses/NotFound" } },
       },
     },
     "/api/v1/admin/dashboard": {

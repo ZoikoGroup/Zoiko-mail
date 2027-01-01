@@ -55,6 +55,24 @@ export interface ContactSummary {
   groups: { name: string; count: number }[];
 }
 
+export interface ContactGroupMember {
+  email: string;
+  name: string | null;
+  /** Outside the workspace: counted against the mailbox's daily limit. */
+  external: boolean;
+  /** On the suppression list: the server refuses a message to it. */
+  suppressed: boolean;
+}
+
+export interface ContactGroupMembers {
+  name: string;
+  /** Everyone in the group; `members` stops at the server's limit. */
+  total: number;
+  members: ContactGroupMember[];
+  /** How many more people the mailbox may write to; null before it exists. */
+  allowance: { externalToday: number; thisWindow: number } | null;
+}
+
 export interface DirectoryPerson {
   membershipId: string;
   name: string;
@@ -153,6 +171,13 @@ export async function listAllContacts(params: Omit<ListContactsParams, "page" | 
 
 export async function getContactSummary(): Promise<ContactSummary> {
   return apiRequest<ContactSummary>("/contacts/summary");
+}
+
+/** Who a group adds to a message, and what would stop it from sending. */
+export async function getContactGroupMembers(name: string, sendAsMailboxId?: string): Promise<ContactGroupMembers> {
+  const q = new URLSearchParams({ name });
+  if (sendAsMailboxId) q.set("sendAsMailboxId", sendAsMailboxId);
+  return apiRequest<ContactGroupMembers>(`/contacts/groups/members?${q}`);
 }
 
 export async function getContact(id: string): Promise<Contact> {

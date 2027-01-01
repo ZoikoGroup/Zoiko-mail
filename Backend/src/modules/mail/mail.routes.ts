@@ -75,6 +75,7 @@ mailRouter.patch("/signature", validate(updateSignatureSchema), controller.updat
 
 mailRouter.patch("/:messageId/snooze", validate(messageIdParamsSchema, "params"), validate(snoozeMailboxItemSchema), controller.snooze);
 mailRouter.get("/:messageId/delivery-events", validate(messageIdParamsSchema, "params"), controller.listDeliveryEvents);
+mailRouter.get("/:messageId/read-receipts", validate(messageIdParamsSchema, "params"), controller.listReadReceipts);
 mailRouter.post("/:messageId/reply", validate(messageIdParamsSchema, "params"), validate(replySchema), controller.reply);
 mailRouter.post("/:messageId/reply-all", validate(messageIdParamsSchema, "params"), validate(replySchema), controller.replyAll);
 mailRouter.post("/:messageId/forward", validate(messageIdParamsSchema, "params"), validate(forwardSchema), controller.forward);

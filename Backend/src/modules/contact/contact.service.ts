@@ -1,8 +1,11 @@
 import { prisma } from "../../config/prisma.js";
-import type { Prisma } from "@prisma/client";
+import type { MembershipRole, Prisma } from "@prisma/client";
 import { AppError } from "../../common/errors/AppError.js";
 import { ErrorCodes } from "../../common/errors/errorCodes.js";
 import { auditService } from "../audit/audit.service.js";
+import { deliveryProtectionService } from "../delivery-protection/delivery-protection.service.js";
+import { mailService } from "../mail/mail.service.js";
+import { sharedMailboxService } from "../mail/shared-mailbox.service.js";
 import {
   createContactSchema,
   type CreateContactInput,
@@ -10,6 +13,7 @@ import {
   type ListContactsInput,
   type ImportContactsInput,
   type MergeContactsInput,
+  type GroupMembersInput,
 } from "./contact.schema.js";
 
 const contactModel = prisma.contact;
@@ -18,6 +22,8 @@ interface ContactContext {
   tenantId: string;
   userId: string;
   membershipId: string;
+  /** The console the session was opened for; shared mailbox access is checked against it. */
+  workspace?: MembershipRole;
   requestId?: string;
   ipAddress?: string | null;
   userAgent?: string | null;
@@ -49,6 +55,9 @@ type ContactRow = Prisma.ContactGetPayload<{ select: typeof contactSelect }>;
 const SYSTEM_LOCAL_PARTS = new Set([
   "no-reply", "noreply", "do-not-reply", "donotreply", "mailer-daemon", "postmaster", "bounces",
 ]);
+
+/** The most members of one group offered to a message; a field holds 100. */
+const MAX_GROUP_MEMBERS = 500;
 
 /** Folders whose correspondents count as people one deals with. */
 const CORRESPONDENCE_FOLDERS = ["INBOX", "SENT", "ARCHIVE"] as const;
@@ -203,6 +212,63 @@ export class ContactService {
       favorites,
       directory,
       groups: Array.from(groups, ([name, count]) => ({ name, count })).sort((a, b) => a.name.localeCompare(b.name)),
+    };
+  }
+
+  /**
+   * Who a group (tag) adds to a message: each address once, never the
+   * caller's own. The same contacts the Contacts page counts in the group —
+   * the caller's, and those shared with the workspace; the caller's own entry
+   * gives the name when an address is in both.
+   *
+   * Says up front what would stop the whole send: addresses on the suppression
+   * list, and how many more people the mailbox may write to now. Only advice —
+   * the send checks both again.
+   */
+  async groupMembers(input: GroupMembersInput, context: ContactContext) {
+    const mailboxId = input.sendAsMailboxId
+      ? (await sharedMailboxService.resolveAccessibleMailbox(context, input.sendAsMailboxId, "canSend")).id
+      : await this.ownMailboxId(context);
+
+    const [rows, own] = await Promise.all([
+      contactModel.findMany({
+        where: { AND: [this.visible(context), { tags: { has: input.name } }] },
+        select: { membershipId: true, firstName: true, lastName: true, email: true },
+        orderBy: [
+          { firstName: { sort: "asc", nulls: "last" } },
+          { lastName: { sort: "asc", nulls: "last" } },
+          { email: "asc" },
+        ],
+      }),
+      this.ownAddresses(context),
+    ]);
+    const byEmail = new Map<string, (typeof rows)[number]>();
+    for (const row of rows) {
+      const email = row.email.toLowerCase();
+      if (own.has(email)) continue;
+      if (!byEmail.has(email) || row.membershipId === context.membershipId) byEmail.set(email, row);
+    }
+
+    const people = Array.from(byEmail).slice(0, MAX_GROUP_MEMBERS);
+    const emails = people.map(([email]) => email);
+    const internal = await mailService.internalAddresses(context.tenantId, emails);
+    // As at send: only mail leaving the workspace is held to the list.
+    const suppressed = await deliveryProtectionService.suppressedAmong(
+      context.tenantId,
+      emails.filter((email) => !internal.has(email))
+    );
+
+    return {
+      name: input.name,
+      total: byEmail.size,
+      members: people.map(([email, row]) => ({
+        email,
+        name: [row.firstName, row.lastName].filter(Boolean).join(" ") || null,
+        external: !internal.has(email),
+        suppressed: suppressed.has(email),
+      })),
+      // Null for someone whose mailbox has not been created yet.
+      allowance: mailboxId ? await deliveryProtectionService.sendingAllowance(context.tenantId, mailboxId) : null,
     };
   }
 

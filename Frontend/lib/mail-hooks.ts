@@ -6,6 +6,7 @@ import { getSSEStatus } from "./sse-client";
 import {
   listMail,
   getMessage,
+  getReadReceipts,
   listLabels,
   createLabel,
   deleteLabel,
@@ -93,6 +94,17 @@ export function useMessage(messageId: string | null, mailboxId?: string | null) 
     queryFn: () => getMessage(messageId as string, mailboxId ?? undefined),
     enabled: Boolean(messageId),
     staleTime: 15_000,
+  });
+}
+
+/** Who has read a message of one's own; MAIL_READ (useMemberShell) refreshes it. */
+export function useReadReceipts(messageId: string | null) {
+  return useQuery({
+    queryKey: ["mail", "read-receipts", messageId],
+    queryFn: () => getReadReceipts(messageId as string),
+    enabled: Boolean(messageId),
+    staleTime: 15_000,
+    refetchInterval: mailRefetchInterval,
   });
 }
 

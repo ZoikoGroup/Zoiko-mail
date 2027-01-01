@@ -10,7 +10,7 @@ import { useGeneralSettings, useUpdateGeneralSettings, useUpdateTenant } from "@
 import { useMfaStatus, useBeginMfaEnrolment, useConfirmMfaEnrolment, useDisableMfa, useRegenerateMfaRecoveryCodes } from "@/lib/auth-hooks";
 import type { GeneralWorkspaceSettings } from "@/lib/owner-api";
 import {
-  Bell, Palette, Globe, Clock, Save, Sun, Moon, Monitor, CheckCircle2, AlertTriangle, Shield, RotateCw, Copy,
+  Bell, CheckCheck, Palette, Globe, Clock, Save, Sun, Moon, Monitor, CheckCircle2, AlertTriangle, Shield, RotateCw, Copy,
 } from "lucide-react";
 
 type ThemePref = GeneralWorkspaceSettings["theme"];
@@ -70,6 +70,10 @@ export default function GeneralSettingsPage() {
   const regenerateRecoveryCodes = useRegenerateMfaRecoveryCodes();
 
   const [notifications, setNotifications] = useState(DEFAULTS);
+  // Null until switched here, and only then saved: an admin can change this too,
+  // and saving something else must not put back what this page first loaded.
+  const [readReceiptsEdit, setReadReceiptsEdit] = useState<boolean | null>(null);
+  const readReceipts = readReceiptsEdit ?? serverSettings?.readReceipts ?? false;
   const [timezone, setTimezone] = useState("UTC");
   const [language, setLanguage] = useState("en");
   const [initialized, setInitialized] = useState(false);
@@ -118,11 +122,13 @@ export default function GeneralSettingsPage() {
         emailNotifications: notifications.emailNotifications,
         digestFrequency: notifications.digestFrequency,
         theme,
+        ...(readReceiptsEdit !== null ? { readReceipts: readReceiptsEdit } : {}),
       },
       {
         onError: (err) =>
           setError(err instanceof Error ? err.message : "Failed to save preferences."),
-        onSuccess: () =>
+        onSuccess: () => {
+          setReadReceiptsEdit(null);
           updateTenant.mutate(
             { timezone: timezone.trim() || undefined, language },
             {
@@ -133,7 +139,8 @@ export default function GeneralSettingsPage() {
                 setTimeout(() => setSaved(false), 2500);
               },
             }
-          ),
+          );
+        },
       }
     );
   };
@@ -328,6 +335,37 @@ export default function GeneralSettingsPage() {
                 ))}
               </div>
             </div>
+          </div>
+        </div>
+
+        {/* Read receipts */}
+        <div className="zoiko-card p-6">
+          <div className="mb-6 flex items-center gap-3">
+            <span className="inline-flex h-10 w-10 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent-ink)]">
+              <CheckCheck className="h-5 w-5" />
+            </span>
+            <div>
+              <h3 className="text-sm font-semibold text-[var(--ink)]">Read receipts</h3>
+              <p className="text-[11px] text-[var(--ink3)]">For mail between people in this workspace.</p>
+            </div>
+          </div>
+          <div className="flex items-center justify-between gap-4 rounded-lg bg-[var(--s2)] px-4 py-3">
+            <div>
+              <span id="read-receipts-label" className="text-sm text-[var(--ink2)]">Show senders when colleagues read their mail</span>
+              <p className="text-[11px] text-[var(--ink3)]">
+                Only the sender sees it, and readers are told. Nothing is recorded while this is off.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={readReceipts}
+              aria-labelledby="read-receipts-label"
+              onClick={() => setReadReceiptsEdit(!readReceipts)}
+              className={`zoiko-toggle shrink-0 ${readReceipts ? "on" : ""}`}
+            >
+              <i />
+            </button>
           </div>
         </div>
 

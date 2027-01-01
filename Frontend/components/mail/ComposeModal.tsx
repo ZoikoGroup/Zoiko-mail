@@ -27,6 +27,7 @@ import type { MailAttachment, MailItem } from "@/lib/mail-api";
 import { forwardSubject, quotedOriginal, replyRecipients, replySubject } from "@/lib/mail-reply";
 import { formatBytes } from "@/lib/file-kind";
 import { RecipientInput } from "@/components/mail/RecipientInput";
+import { GroupPreviewDialog, type RecipientField } from "@/components/mail/GroupPreviewDialog";
 import { RichTextEditor } from "@/components/mail/RichTextEditor";
 import { SendMenu } from "@/components/mail/SendMenu";
 import {
@@ -129,6 +130,8 @@ export function ComposeModal({
     []
   );
   const [showBcc, setShowBcc] = useState(false);
+  /** The contact group being added, and the field it was picked in. */
+  const [pickedGroup, setPickedGroup] = useState<{ name: string; field: RecipientField } | null>(null);
   const [subject, setSubject] = useState("");
   const [bodyHtml, setBodyHtml] = useState("");
   const [bodyText, setBodyText] = useState("");
@@ -245,6 +248,7 @@ export function ComposeModal({
     setSavedAt(null);
     setShowQuote(false);
     setPreviewIndex(null);
+    setPickedGroup(null);
     creatingRef.current = null;
     uploadedRef.current = new WeakSet();
     noRoomRef.current = new WeakSet();
@@ -577,6 +581,20 @@ export function ComposeModal({
     setFiles((prev) => [...prev, ...accepted.filter((f) => !prev.some((p) => p.name === f.name && p.size === f.size))]);
   };
 
+  /** Puts a group's people on the message as ordinary addresses. */
+  const addGroup = (field: RecipientField, emails: string[]) => {
+    const set = { to: setTo, cc: setCc, bcc: setBcc }[field];
+    set((prev) => [...prev, ...emails]);
+    if (field === "bcc") {
+      setShowBcc(true);
+      // Nothing can be saved or sent without a To. One's own address is the
+      // usual one for a message whose readers shouldn't see each other; the
+      // personal one, since a shared address would be mailed as an outsider.
+      if (to.length === 0 && ownAddress) setTo([ownAddress]);
+    }
+    setPickedGroup(null);
+  };
+
   const removeFile = (file: File) => {
     // Remembered for a sync already under way: it skips the file, or takes
     // it off the draft again if it is uploading right now.
@@ -787,6 +805,7 @@ export function ComposeModal({
                 value={to}
                 onChange={setTo}
                 onDraftChange={keepLeftover.to}
+                onPickGroup={(name) => setPickedGroup({ name, field: "to" })}
                 placeholder="Add recipients"
                 autoFocus={!isReply}
                 label="To"
@@ -801,6 +820,7 @@ export function ComposeModal({
                 value={cc}
                 onChange={setCc}
                 onDraftChange={keepLeftover.cc}
+                onPickGroup={(name) => setPickedGroup({ name, field: "cc" })}
                 placeholder="Optional"
                 label="Cc"
                 exclude={[...to, ...bcc]}
@@ -823,6 +843,7 @@ export function ComposeModal({
                   value={bcc}
                   onChange={setBcc}
                   onDraftChange={keepLeftover.bcc}
+                  onPickGroup={(name) => setPickedGroup({ name, field: "bcc" })}
                   placeholder="Optional"
                   label="Bcc"
                   exclude={[...to, ...cc]}
@@ -971,6 +992,17 @@ export function ComposeModal({
           </button>
         </div>
       </div>
+
+      {pickedGroup && (
+        <GroupPreviewDialog
+          name={pickedGroup.name}
+          initialField={pickedGroup.field}
+          recipients={{ to, cc, bcc }}
+          sendAsMailboxId={sendAsMailboxId || undefined}
+          onAdd={addGroup}
+          onClose={() => setPickedGroup(null)}
+        />
+      )}
 
       {/* The attached files' viewer, over the composer. */}
       {/* Mounted even when the last file has just been taken off: the viewer

@@ -448,6 +448,7 @@ In production the API refuses to start if the JWT secrets, `OPERATIONS_KEY` or
 | `DNS_DKIM_SELECTOR_PREFIX` / `DNS_DKIM_KEY_BITS` | `zm` / `2048` |
 | `DNS_DKIM_RETIRE_GRACE_MS` | 7 days |
 | `DNS_DMARC_RUA`, `DNS_AUTOCONFIG_HOST`, `DNS_RESOLVER_SERVERS` | — |
+| `WARMUP_PROMOTION_INTERVAL_MS` (warm-up stage check) | 1 h |
 | `DNS_SYNC_INTERVAL_MS` / `DNS_SYNC_BATCH_SIZE` / `DNS_RECHECK_VERIFIED_MS` | 30 s / 20 / 6 h |
 | `DNS_VERIFICATION_WINDOW_HOURS` / `DNS_FAILURE_THRESHOLD` / `DNS_CHANGE_GRACE_HOURS` | 72 / 3 / 72 |
 
@@ -657,7 +658,8 @@ with no owner; assignees get `canRead` / `canSend` / `canManage` /
 3. External recipients only: the sender's custom domain must have sending
    enabled (`403 DOMAIN_SEND_BLOCKED`).
 4. Suppression list (bounces/complaints), mailbox **warm-up** cap
-   (10 → 25 → 50 → 100 external recipients per day, `429 MAIL_WARMUP_THROTTLED`),
+   (10 → 25 → 50 → 100 external recipients per day, raised automatically over
+   10 days or more of clean sending, `429 MAIL_WARMUP_THROTTLED`),
    the rolling per-mailbox cap (100 recipients/hour), and sending suspension.
 
 Then:

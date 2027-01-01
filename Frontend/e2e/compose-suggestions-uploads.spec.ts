@@ -56,7 +56,19 @@ const draft = { ...SENT, id: "item-d1", messageId: "d1", folder: "DRAFTS", messa
 type Suggestion = { email: string; name: string | null; lastContactedAt: string };
 const person = (email: string, name: string | null = null): Suggestion => ({ email, name, lastContactedAt: now });
 
+type GroupMember = { email: string; name: string | null; external: boolean; suppressed: boolean };
+const member = (email: string, name: string | null = null, extra: Partial<GroupMember> = {}): GroupMember => ({
+  email,
+  name,
+  external: true,
+  suppressed: false,
+  ...extra,
+});
+
 interface Stub {
+  /** The caller's contact groups, and what the mailbox may still send. */
+  groups?: Record<string, GroupMember[]>;
+  allowance?: { externalToday: number; thisWindow: number };
   /** Files on the Sent message, and how its attachment routes answer. */
   attachments?: Array<Record<string, unknown>>;
   attachmentRoute?: (path: string, route: Route) => Promise<void>;
@@ -146,6 +158,15 @@ async function openReply(page: Page, stub: Stub): Promise<Calls> {
         const answer = stub.suggest?.(url.searchParams.get("q") ?? "") ?? { items: [] };
         if (answer.delayMs) await new Promise((resolve) => setTimeout(resolve, answer.delayMs));
         return route.fulfill(json(answer.items)).catch(() => undefined);
+      }
+      if (path === "/contacts/summary" && stub.groups)
+        return route.fulfill(json({ groups: Object.entries(stub.groups).map(([name, m]) => ({ name, count: m.length })) }));
+      if (path === "/contacts/groups/members" && stub.groups) {
+        const name = url.searchParams.get("name") ?? "";
+        const members = stub.groups[name] ?? [];
+        return route.fulfill(
+          json({ name, total: members.length, members, allowance: stub.allowance ?? { externalToday: 100, thisWindow: 100 } })
+        );
       }
       if (path === "/mail" && method === "GET")
         return route.fulfill(json({ items: [summary()], pagination: { folder: "SENT", starredOnly: false, page: 1, limit: 25, total: 1, totalPages: 1 } }));
@@ -644,4 +665,75 @@ test("a refusal of access to an archive is an ordinary error, not a blocked file
   await expect(card).not.toHaveAttribute("data-blocked", "true");
   await expect(card.getByRole("button", { name: "Download shared-bundle.zip" })).toHaveCount(1);
   expect(calls.all.some((c) => c.path === "/mail/m1/attachments/a-shared/preview")).toBe(true);
+});
+
+// ── Contact groups ─────────────────────────────────────────────────────────
+
+test("picking a group shows who it adds, and adds only the ones left ticked", async ({ page }) => {
+  await openReply(page, {
+    suggest: (q) => ({ items: "clive@client.example".startsWith(q) ? [person("clive@client.example", "Clive")] : [] }),
+    groups: {
+      Clients: [
+        member("asha@client.example", "Asha"),
+        member("ben@client.example", "Ben"),
+        member("carlos@client.example", "Carlos"),
+        member("gone@client.example", "Gone", { suppressed: true }),
+      ],
+    },
+  });
+  const dialog = page.getByRole("dialog", { name: "Reply" });
+  const cc = dialog.getByTestId("compose-cc").locator("input");
+  await cc.fill("asha@client.example");
+  await cc.press("Enter");
+
+  const response = answered(page, "cli");
+  await cc.pressSequentially("cli", { delay: 30 });
+  await response;
+  const list = dialog.getByRole("listbox", { name: "Cc suggestions" });
+  // The group is listed first; Enter still means the best person.
+  await expect(list.getByRole("option").first()).toContainText("Contact group · 4 contacts");
+  await expect(list.locator('[aria-selected="true"]')).toHaveAttribute("data-email", "clive@client.example");
+  await cc.press("ArrowUp");
+  await expect(list.getByTestId("group-suggestion")).toHaveAttribute("aria-selected", "true");
+  await cc.press("Enter");
+
+  const preview = page.getByRole("dialog", { name: "Add “Clients”" });
+  await expect(preview.getByTestId("group-counts")).toHaveText("2 to add · 1 already on this message");
+  await expect(preview.getByLabel("Cc", { exact: true })).toBeChecked();
+  await expect(preview.getByRole("checkbox", { name: /^Asha/ })).toBeDisabled();
+  await expect(preview.getByRole("checkbox", { name: /^Gone/ })).toBeDisabled();
+  await expect(preview.getByRole("checkbox", { name: /^Gone/ })).not.toBeChecked();
+  await preview.getByRole("checkbox", { name: /^Ben/ }).uncheck();
+
+  const saved = page.waitForRequest((q) => q.method() === "PATCH" && q.url().endsWith("/mail/drafts/d1"));
+  await preview.getByRole("button", { name: "Add 1 person" }).click();
+  await expect(preview).toHaveCount(0);
+  await expect(cc).toHaveValue("");
+  await expect(dialog.getByTestId("compose-cc").getByTestId("recipient-chip")).toHaveText(["asha@client.example", "carlos@client.example"]);
+  // The draft holds the people, as ordinary Cc addresses.
+  await dialog.getByRole("button", { name: "Save draft" }).click();
+  expect((await saved).postDataJSON().recipients.cc).toEqual(["asha@client.example", "carlos@client.example"]);
+});
+
+test("a big group: Bcc is suggested, one's own address fills an empty To, and the chips fold", async ({ page }) => {
+  const team = Array.from({ length: 20 }, (_, i) => member(`p${String(i + 1).padStart(2, "0")}@client.example`));
+  await openReply(page, { groups: { Clients: team }, allowance: { externalToday: 10, thisWindow: 100 } });
+  const dialog = page.getByRole("dialog", { name: "Reply" });
+  const to = dialog.getByTestId("compose-to");
+  await to.getByRole("button", { name: `Remove ${COLLEAGUE}` }).click();
+  await to.locator("input").pressSequentially("clients", { delay: 30 });
+  await dialog.getByTestId("group-suggestion").click();
+
+  const preview = page.getByRole("dialog", { name: "Add “Clients”" });
+  await expect(preview.getByText("Everyone will see each other's addresses.")).toBeVisible();
+  await expect(preview.getByRole("alert")).toContainText("10 more people outside your workspace today, and this adds 20");
+  await preview.getByLabel("Bcc", { exact: true }).check();
+  await expect(preview.getByText("Everyone will see each other's addresses.")).toHaveCount(0);
+  await preview.getByRole("button", { name: "Add 20 people" }).click();
+
+  await expect(to.getByTestId("recipient-chip")).toHaveText([ME]);
+  const bcc = dialog.getByTestId("compose-bcc");
+  await expect(bcc.getByTestId("recipient-chip")).toHaveCount(10);
+  await bcc.getByRole("button", { name: "+10 more" }).click();
+  await expect(bcc.getByTestId("recipient-chip")).toHaveCount(20);
 });

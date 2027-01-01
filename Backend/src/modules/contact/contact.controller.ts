@@ -2,7 +2,7 @@ import type { Request, Response } from "express";
 import { asyncHandler } from "../../common/middleware/asyncHandler.js";
 import { sendSuccess } from "../../common/utils/response.js";
 import { contactService } from "./contact.service.js";
-import { activitySchema, listContactsSchema, searchSchema } from "./contact.schema.js";
+import { activitySchema, groupMembersSchema, listContactsSchema, searchSchema } from "./contact.schema.js";
 
 function context(req: Request) {
   const tenant = req.tenantContext!;
@@ -10,6 +10,7 @@ function context(req: Request) {
     tenantId: tenant.tenantId,
     userId: tenant.userId,
     membershipId: tenant.membershipId,
+    workspace: tenant.workspace,
     requestId: req.requestId,
     ipAddress: req.ip ?? null,
     userAgent: req.header("user-agent") ?? null,
@@ -58,6 +59,10 @@ export const directory = asyncHandler(async (req: Request, res: Response) => {
 export const otherContacts = asyncHandler(async (req: Request, res: Response) => {
   const { q } = searchSchema.parse(req.query);
   sendSuccess(res, 200, await contactService.otherContacts(q, context(req)), req.requestId);
+});
+
+export const groupMembers = asyncHandler(async (req: Request, res: Response) => {
+  sendSuccess(res, 200, await contactService.groupMembers(groupMembersSchema.parse(req.query), context(req)), req.requestId);
 });
 
 export const activity = asyncHandler(async (req: Request, res: Response) => {

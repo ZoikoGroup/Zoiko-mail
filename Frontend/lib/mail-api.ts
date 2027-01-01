@@ -116,6 +116,21 @@ interface MailItemBase {
 /** A row in a folder listing. */
 export interface MailListItem extends MailItemBase {
   message: EmailMessageSummary;
+  /** Sent only: how many colleagues have read it. Null while receipts are off. */
+  readReceipt?: ReadReceiptSummary | null;
+}
+
+export interface ReadReceiptSummary {
+  colleagues: number;
+  read: number;
+  lastReadAt: string | null;
+}
+
+/** Which colleagues have read a message of one's own. */
+export interface ReadReceiptList {
+  enabled: boolean;
+  /** `readAt` null: no read recorded, which is not the same as unread. */
+  readers: { name: string | null; email: string; readAt: string | null }[];
 }
 
 /** A single message read by id, and what the mutations return. */
@@ -210,6 +225,10 @@ export async function fetchUnreadCounts(): Promise<Record<string, number>> {
 
 export async function getMessage(messageId: string, mailboxId?: string): Promise<MailItem> {
   return apiRequest<MailItem>(`/mail/${messageId}${mailboxId ? `?mailboxId=${mailboxId}` : ""}`);
+}
+
+export async function getReadReceipts(messageId: string): Promise<ReadReceiptList> {
+  return apiRequest<ReadReceiptList>(`/mail/${messageId}/read-receipts`);
 }
 
 /** A mailbox besides one's own that this person can read. */
@@ -515,6 +534,8 @@ export interface MyMailbox {
   address: string;
   storageUsed: number;
   storageLimit: number;
+  /** The workspace shows senders when colleagues read their messages. */
+  readReceipts?: boolean;
 }
 
 /** The caller's own mailbox — account menu and the folder rail's storage meter. */

@@ -416,6 +416,7 @@ export class TenantService {
         general.theme === "light" || general.theme === "dark" || general.theme === "system"
           ? general.theme
           : "system",
+      readReceipts: general.readReceipts === true,
       timezone: tenant.timezone ?? "UTC",
       language: tenant.language ?? "en",
     };
@@ -447,7 +448,11 @@ export class TenantService {
           requestId: context.requestId,
           ipAddress: context.ipAddress,
           userAgent: context.userAgent,
-          metadata: { changedFields: Object.keys(input).map((k) => `general.${k}`) },
+          metadata: {
+            changedFields: Object.keys(input).map((k) => `general.${k}`),
+            // A privacy switch: the trail has to say which way it was turned.
+            ...(input.readReceipts !== undefined ? { readReceipts: input.readReceipts } : {}),
+          },
         },
         tx
       );

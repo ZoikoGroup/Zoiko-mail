@@ -87,6 +87,15 @@ export const searchSchema = z.object({
   q: z.string().trim().max(200).default(""),
 });
 
+/** A group's members, for adding the group to a message being written. */
+export const groupMembersSchema = z.object({
+  // Exactly as stored: group names are contact tags, which are case-sensitive.
+  name: z.string().trim().min(1).max(50),
+  /** The shared mailbox the message goes out as; one's own when left out. */
+  sendAsMailboxId: z.string().uuid().optional(),
+});
+export type GroupMembersInput = z.infer<typeof groupMembersSchema>;
+
 export const activitySchema = z.object({
   email: z.string().trim().toLowerCase().email().max(254),
 });

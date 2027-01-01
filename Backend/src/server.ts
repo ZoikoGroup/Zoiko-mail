@@ -15,6 +15,7 @@ import { withCrossTenant, withTenant } from "./config/tenantScope.js";
 import { assistantService } from "./modules/assistant/assistant.service.js";
 import { runDueDomainSyncs } from "./modules/domain/domain.sync.js";
 import { mailboxCleanupService } from "./modules/mail/mailbox-cleanup.service.js";
+import { deliveryProtectionService } from "./modules/delivery-protection/delivery-protection.service.js";
 import { taskService } from "./modules/task/task.service.js";
 import { notificationService } from "./modules/notification/notification.service.js";
 
@@ -101,6 +102,25 @@ const dailyDigestWorker = setInterval(() => {
     });
 }, 10 * 60 * 1000);
 dailyDigestWorker.unref();
+
+// Mailbox warm-up: raises the daily outside-recipient limit of mailboxes that
+// have earned it. Hourly rather than daily, so a restart never skips a day.
+let warmupPromotionRunning = false;
+const warmupPromotion = setInterval(() => {
+  if (warmupPromotionRunning) return;
+  warmupPromotionRunning = true;
+  void deliveryProtectionService.promoteWarmedUp()
+    .then((result) => {
+      if (result.promoted > 0 || result.failed > 0) logger.info(result, "Mailbox warm-up promotion completed");
+    })
+    .catch((error: unknown) => {
+      logger.error({ error }, "Mailbox warm-up promotion failed");
+    })
+    .finally(() => {
+      warmupPromotionRunning = false;
+    });
+}, env.WARMUP_PROMOTION_INTERVAL_MS);
+warmupPromotion.unref();
 
 let jobWorkerRunning = false;
 const jobWorker = setInterval(() => {
@@ -372,6 +392,7 @@ async function shutdown(signal: string): Promise<void> {
   clearInterval(snoozeWorker);
   clearInterval(reminderWorker);
   clearInterval(dailyDigestWorker);
+  clearInterval(warmupPromotion);
   clearInterval(jobWorker);
   clearInterval(providerEventWorker);
   clearInterval(complianceSweep);

@@ -1,6 +1,7 @@
 import request from "supertest";
 import { describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
+import { prisma } from "../src/config/prisma.js";
 import { authHeader, loginUser, registerUser } from "./helpers.js";
 
 const app = createApp();
@@ -173,5 +174,90 @@ describe("import, duplicates and merge", () => {
     expect(merged.tags.sort()).toEqual(["A", "B"]);
     await get(owner, `/${b.id}`).expect(404);
     expect((await get(owner, "/duplicates").expect(200)).body.data).toHaveLength(0);
+  });
+});
+
+describe("adding a group to a message", () => {
+  type Member = { email: string; name: string | null; external: boolean; suppressed: boolean };
+  const membersOf = async (p: Person, name: string) =>
+    (await get(p, `/groups/members?name=${encodeURIComponent(name)}`).expect(200)).body.data as {
+      total: number;
+      members: Member[];
+      allowance: { externalToday: number; thisWindow: number } | null;
+    };
+
+  it("lists each person once, without the caller, from their own and shared contacts only", async () => {
+    const { owner, join } = await workspace();
+    const colleague = await join("Priya Shah");
+    const tags = ["Clients"];
+    await post(owner, "", { firstName: "Asha", email: "Asha@client.example", tags }).expect(201);
+    await post(owner, "", { firstName: "Me", email: owner.email, tags }).expect(201);
+    await post(owner, "", { firstName: "Priya", email: colleague.email, tags }).expect(201);
+    await post(owner, "", { firstName: "Other", email: "other@client.example", tags: ["Vendors"] }).expect(201);
+    // The colleague shares one new person and one the owner already has, and keeps one private.
+    await post(colleague, "", { firstName: "Ben", email: "ben@client.example", tags, visibility: "SHARED" }).expect(201);
+    await post(colleague, "", { firstName: "Not Asha", email: "asha@client.example", tags, visibility: "SHARED" }).expect(201);
+    await post(colleague, "", { firstName: "Secret", email: "secret@client.example", tags }).expect(201);
+
+    const group = await membersOf(owner, "Clients");
+    expect(group.total).toBe(3);
+    expect(group.members).toEqual([
+      { email: "asha@client.example", name: "Asha", external: true, suppressed: false },
+      { email: "ben@client.example", name: "Ben", external: true, suppressed: false },
+      { email: colleague.email, name: "Priya", external: false, suppressed: false },
+    ]);
+    expect((await membersOf(owner, "Nobody")).members).toEqual([]);
+
+    // Another workspace with a group of the same name sees none of it.
+    const elsewhere = await workspace();
+    expect((await membersOf(elsewhere.owner, "Clients")).members).toEqual([]);
+  });
+
+  it("marks suppressed people and says how many more the mailbox may write to", async () => {
+    const { owner } = await workspace();
+    await post(owner, "", { email: "fine@client.example", tags: ["Clients"] }).expect(201);
+    await post(owner, "", { email: "bounced@client.example", tags: ["Clients"] }).expect(201);
+    await request(app).post("/api/v1/delivery-protection/suppressions").set(authHeader(owner.token))
+      .send({ email: "bounced@client.example", reason: "ADMIN" }).expect(201);
+    // Creates the mailbox.
+    await send(owner, [owner.email], "Hello me");
+    await prisma.mailbox.updateMany({
+      where: { tenantId: owner.tenantId },
+      data: { warmupStage: 0, warmupDailyCount: 7, warmupDailyStartedAt: new Date(), sendRecipientCount: 4, sendWindowStartedAt: new Date() },
+    });
+
+    const group = await membersOf(owner, "Clients");
+    expect(group.members.map((m) => [m.email, m.suppressed])).toEqual([
+      ["bounced@client.example", true],
+      ["fine@client.example", false],
+    ]);
+    expect(group.allowance!.externalToday).toBe(3);
+    const nearFull = group.allowance!.thisWindow;
+
+    // Yesterday's count and a finished window no longer hold anything back.
+    await prisma.mailbox.updateMany({
+      where: { tenantId: owner.tenantId },
+      data: { warmupDailyStartedAt: new Date(Date.now() - 48 * 3_600_000), sendWindowStartedAt: new Date(Date.now() - 48 * 3_600_000) },
+    });
+    const later = await membersOf(owner, "Clients");
+    expect(later.allowance).toEqual({ externalToday: 10, thisWindow: nearFull + 4 });
+  });
+
+  it("refuses a missing name, and a mailbox the caller cannot send from", async () => {
+    const { owner } = await workspace();
+    await get(owner, "/groups/members").expect(400);
+    await get(owner, "/groups/members?name=Clients&sendAsMailboxId=6f9619ff-8b86-4d01-b42d-00c04fc964ff").expect(404);
+  });
+
+  it("keeps an address given in several fields once, in the most visible one", async () => {
+    const { owner } = await workspace();
+    const draft = await request(app).post("/api/v1/mail/drafts").set(authHeader(owner.token))
+      .send({
+        subject: "Once each",
+        textBody: "Hello",
+        recipients: { to: ["a@client.example"], cc: ["A@client.example", "b@client.example"], bcc: ["b@client.example", "c@client.example"] },
+      }).expect(201);
+    const kept = draft.body.data.recipients.map((r: { type: string; email: string }) => `${r.type} ${r.email}`).sort();
+    expect(kept).toEqual(["BCC c@client.example", "CC b@client.example", "TO a@client.example"]);
   });
 });

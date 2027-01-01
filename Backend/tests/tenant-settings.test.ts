@@ -33,6 +33,7 @@ describe("GET /api/v1/tenants/settings/general", () => {
       emailNotifications: true,
       digestFrequency: "daily",
       theme: "system",
+      readReceipts: false,
       timezone: "UTC",
       language: "en",
     });
@@ -163,6 +164,21 @@ describe("PATCH /api/v1/tenants/settings/general", () => {
       .set(authHeader(adminLogin.accessToken))
       .send({ theme: "dark" })
       .expect(200);
+
+    // Read receipts too, and the audit entry says who turned them which way.
+    for (const readReceipts of [true, false]) {
+      await request(app)
+        .patch("/api/v1/tenants/settings/general")
+        .set(authHeader(adminLogin.accessToken))
+        .send({ readReceipts })
+        .expect(200);
+      const entry = await prisma.auditEvent.findFirstOrThrow({
+        where: { tenantId: owner.tenantId, eventType: "TENANT_SETTINGS_UPDATED" },
+        orderBy: { createdAt: "desc" },
+      });
+      expect(entry.actorUserId).toBe(admin.userId);
+      expect(entry.metadata).toMatchObject({ changedFields: ["general.readReceipts"], readReceipts });
+    }
   });
 
   it("records a TENANT_SETTINGS_UPDATED audit event", async () => {

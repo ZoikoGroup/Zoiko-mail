@@ -49,10 +49,51 @@ describe("Delivery protection", () => {
       where: { id: mailbox.id },
       data: { warmupStageStartedAt: new Date(Date.now() - 4 * 86_400_000) },
     });
+    // Time alone is not enough: this mailbox has sent nothing outside yet.
+    await request(app)
+      .post(`/api/v1/delivery-protection/mailboxes/${mailbox.id}/warmup/evaluate`)
+      .set(authHeader(owner.accessToken)).expect(409);
+    await prisma.mailbox.update({ where: { id: mailbox.id }, data: { externalSentCount: 10 } });
     const promoted = await request(app)
       .post(`/api/v1/delivery-protection/mailboxes/${mailbox.id}/warmup/evaluate`)
       .set(authHeader(owner.accessToken)).expect(200);
     expect(promoted.body.data.warmupStage).toBe(1);
+  });
+
+  it("moves up by itself only mailboxes that waited, sent enough and sent cleanly", async () => {
+    const now = new Date();
+    const daysAgo = (days: number) => new Date(now.getTime() - days * 86_400_000);
+    const mailboxWith = async (name: string, data: object) => {
+      const owner = await registerUser(app, { email: `warmup-${name}@zoiko.test` });
+      return prisma.mailbox.create({
+        data: { tenantId: owner.tenantId, membershipId: owner.membershipId, address: `warmup-${name}-box@zoiko.test`, ...data },
+      });
+    };
+    const cases: Array<[string, { warmupStage: number; [field: string]: number | Date }, boolean]> = [
+      ["stage0", { warmupStage: 0, warmupStageStartedAt: daysAgo(2), externalSentCount: 10 }, true],
+      ["stage1", { warmupStage: 1, warmupStageStartedAt: daysAgo(3), externalSentCount: 25 }, true],
+      ["stage2", { warmupStage: 2, warmupStageStartedAt: daysAgo(5), externalSentCount: 50, bounceCount: 1 }, true],
+      ["early", { warmupStage: 0, warmupStageStartedAt: daysAgo(1.9), externalSentCount: 10 }, false],
+      ["quiet", { warmupStage: 1, warmupStageStartedAt: daysAgo(30), externalSentCount: 24 }, false],
+      ["bounces", { warmupStage: 2, warmupStageStartedAt: daysAgo(30), externalSentCount: 50, bounceCount: 2 }, false],
+      ["complaint", { warmupStage: 1, warmupStageStartedAt: daysAgo(30), externalSentCount: 100, complaintCount: 1 }, false],
+      ["suspended", { warmupStage: 0, warmupStageStartedAt: daysAgo(30), externalSentCount: 10, sendSuspendedAt: now }, false],
+      ["top", { warmupStage: 3, warmupStageStartedAt: daysAgo(30), externalSentCount: 500 }, false],
+    ];
+    const boxes = [];
+    for (const [name, data, moves] of cases) boxes.push({ name, data, moves, id: (await mailboxWith(name, data)).id });
+
+    expect(await deliveryProtectionService.promoteWarmedUp(now)).toEqual({ promoted: 3, failed: 0 });
+    // The next run finds nothing: moving up restarted the wait and the counts.
+    expect(await deliveryProtectionService.promoteWarmedUp(now)).toEqual({ promoted: 0, failed: 0 });
+
+    for (const { name, data, moves, id } of boxes) {
+      const after = await prisma.mailbox.findUniqueOrThrow({ where: { id } });
+      expect(after.warmupStage, name).toBe(data.warmupStage + (moves ? 1 : 0));
+      if (moves) expect(after, name).toMatchObject({ warmupStageStartedAt: now, externalSentCount: 0, bounceCount: 0 });
+      const audit = await prisma.auditEvent.findMany({ where: { targetId: id, eventType: "MAILBOX_WARMUP_PROMOTED" } });
+      expect(audit.map((event) => event.actorType), name).toEqual(moves ? ["SYSTEM"] : []);
+    }
   });
 
   it("rolls the warm-up day over on the UTC calendar and stamps it in UTC", async () => {

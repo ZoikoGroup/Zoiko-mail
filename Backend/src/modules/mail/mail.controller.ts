@@ -2,6 +2,7 @@ import type { Request, Response } from "express";
 import { asyncHandler } from "../../common/middleware/asyncHandler.js";
 import { sendSuccess } from "../../common/utils/response.js";
 import { mailService } from "./mail.service.js";
+import { readReceiptsService } from "./read-receipts.service.js";
 import { storageService } from "./storage.service.js";
 import { previewDocument } from "./attachment-preview.service.js";
 import { suggestRecipients } from "./recipient-suggestions.service.js";
@@ -168,6 +169,9 @@ export const listDeliveryEvents = asyncHandler(async (req: Request, res: Respons
     { events: await mailService.listDeliveryEvents(String(req.params.messageId), context(req)) },
     req.requestId
   );
+});
+export const listReadReceipts = asyncHandler(async (req: Request, res: Response) => {
+  sendSuccess(res, 200, await readReceiptsService.forMessage(String(req.params.messageId), context(req)), req.requestId);
 });
 export const adminListDeliveryEvents = asyncHandler(async (req: Request, res: Response) => {
   sendSuccess(

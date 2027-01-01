@@ -11,6 +11,7 @@ export type SSEEventType =
   | "CONNECTED"
   | "NEW_MAIL"
   | "UNREAD_COUNT"
+  | "MAIL_READ"
   | "AI_EXTRACTION_DONE"
   | "AI_DRAFT_READY"
   | "NOTIFICATION"
@@ -114,7 +115,7 @@ function expiresSoon(token: string): boolean {
 // ── Hook ──────────────────────────────────────────────────────────────────────
 
 const EVENT_TYPES: SSEEventType[] = [
-  "CONNECTED", "NEW_MAIL", "UNREAD_COUNT",
+  "CONNECTED", "NEW_MAIL", "UNREAD_COUNT", "MAIL_READ",
   "AI_EXTRACTION_DONE", "AI_DRAFT_READY",
   "NOTIFICATION", "TASK_UPDATED", "JOB_COMPLETED", "PING",
 ];

@@ -1,9 +1,10 @@
 "use client";
 
-import { Star, Paperclip, Trash2, Clock, AlertTriangle } from "lucide-react";
+import { Star, Paperclip, Trash2, Clock, AlertTriangle, CheckCheck } from "lucide-react";
 import type { MailItem, MailListItem, MailListFolder } from "@/lib/mail-api";
 import { shortSendTime, zoneAbbr } from "@/components/mail/folder-views";
 import { senderLabel } from "@/lib/mail-quote";
+import { readSummaryLabel } from "@/components/mail/ReadReceipts";
 
 // A fixed, readable palette — hashed by sender so the same person always
 // gets the same colour across the inbox, without storing a colour anywhere.
@@ -93,6 +94,7 @@ export function MailRow({
   // A queued message is about when it goes, not when it was written.
   const scheduledAt = folder === "SCHEDULED" ? item.message.scheduledAt : null;
   const time = scheduledAt ? shortSendTime(scheduledAt) : formatMailTime(item.message.sentAt || item.createdAt);
+  const readLabel = folder === "SENT" ? readSummaryLabel(item.readReceipt, item.message.recipients.length) : null;
   const statusTag = scheduledAt ? (
     <span className="inline-flex items-center gap-1 rounded border border-[var(--accent)]/30 bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--accent-ink)]">
       <Clock className="h-2.5 w-2.5" aria-hidden /> Scheduled · {zoneAbbr(new Date(scheduledAt))}
@@ -100,6 +102,10 @@ export function MailRow({
   ) : folder === "SPAM" ? (
     <span className="inline-flex items-center gap-1 rounded border border-[var(--crit)]/40 bg-[var(--crit-soft)] px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--crit)]">
       <AlertTriangle className="h-2.5 w-2.5" aria-hidden /> Suspected spam
+    </span>
+  ) : readLabel ? (
+    <span className="inline-flex items-center gap-1 text-[11px] text-[var(--ink3)]">
+      <CheckCheck className="h-3 w-3 text-[var(--accent)]" aria-hidden /> {readLabel}
     </span>
   ) : null;
 

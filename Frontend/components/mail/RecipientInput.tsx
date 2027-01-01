@@ -1,7 +1,8 @@
 "use client";
 
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
-import { X } from "lucide-react";
+import { Users, X } from "lucide-react";
+import { useContactSummary } from "@/lib/contacts-hooks";
 import { useRecipientSuggestions } from "@/lib/mail-hooks";
 import type { RecipientSuggestion } from "@/lib/mail-api";
 
@@ -18,6 +19,16 @@ const LOOKS_LIKE_EMAIL =
 const DEBOUNCE_MS = 150;
 /** Suggestions shown at once. */
 const MAX_SHOWN = 8;
+/** Contact groups shown above them. */
+const MAX_GROUPS = 3;
+/** A longer list of chips is folded to the first ten and "+N more". */
+const FOLD_ABOVE = 15;
+const FOLDED_TO = 10;
+
+/** A row of the list: a contact group, or a person from the mail history. */
+type Option =
+  | { kind: "group"; key: string; name: string; count: number }
+  | { kind: "person"; key: string; person: RecipientSuggestion };
 
 function initialsFor(name: string | null, email: string) {
   const words = name?.trim().split(/\s+/).filter(Boolean) ?? [];
@@ -181,6 +192,11 @@ function parseRecipients(text: string, finished: boolean): { emails: string[]; r
  * The highlight follows a person, not a row: when a fresher answer arrives
  * and the list reorders, it stays on whoever the person had moved to. Only a
  * left click on a suggestion adds it.
+ *
+ * With `onPickGroup`, contact groups whose name matches are listed above the
+ * people. Picking one adds nothing here: the parent is told its name and
+ * decides who goes on the message. The highlight still starts on the best
+ * person, unless no one matches or the group's whole name has been typed.
  */
 export function RecipientInput({
   value,
@@ -190,6 +206,7 @@ export function RecipientInput({
   exclude = [],
   label,
   onDraftChange,
+  onPickGroup,
 }: {
   value: string[];
   onChange: (emails: string[]) => void;
@@ -205,13 +222,17 @@ export function RecipientInput({
    * field goes away).
    */
   onDraftChange?: (text: string) => void;
+  /** Offers contact groups too, and hears which one was picked. */
+  onPickGroup?: (name: string) => void;
 }) {
   const [draft, setDraft] = useState("");
   const [open, setOpen] = useState(false);
   const [focused, setFocused] = useState(false);
   /** Enter was pressed on text that isn't an address: it's pointed out until the text changes. */
   const [flagged, setFlagged] = useState(false);
-  /** The address the person moved the highlight to (arrows or mouse), if any. */
+  /** Whether a long list of chips is shown whole. */
+  const [unfolded, setUnfolded] = useState(false);
+  /** The row (Option key) the person moved the highlight to (arrows or mouse), if any. */
   const [chosen, setChosen] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -264,20 +285,38 @@ export function RecipientInput({
   // narrowed here to what is typed.
   const taken = useMemo(() => new Set([...value, ...exclude].map((e) => e.toLowerCase())), [value, exclude]);
   const current = !isPlaceholderData && debouncedTerm === term;
-  const options = useMemo(
+  const people = useMemo(
     () =>
       term
         ? suggestions.filter((s) => !taken.has(s.email.toLowerCase()) && (current || matches(s, term))).slice(0, MAX_SHOWN)
         : [],
     [suggestions, taken, term, current]
   );
+  const { data: contactSummary } = useContactSummary(Boolean(onPickGroup));
+  const allGroups = contactSummary?.groups;
+  const options = useMemo<Option[]>(() => {
+    const groups =
+      onPickGroup && term
+        ? (allGroups ?? [])
+            .filter((g) => g.name.toLowerCase().includes(term))
+            .sort((a, b) => Number(b.name.toLowerCase().startsWith(term)) - Number(a.name.toLowerCase().startsWith(term)))
+            .slice(0, MAX_GROUPS)
+        : [];
+    return [
+      // No address holds a colon, so a group's key is never a person's.
+      ...groups.map((g) => ({ kind: "group" as const, key: `group:${g.name}`, name: g.name, count: g.count })),
+      ...people.map((person) => ({ kind: "person" as const, key: person.email, person })),
+    ];
+  }, [allGroups, onPickGroup, people, term]);
 
   // A complete address typed out in full is taken as written unless it is
   // one of the suggestions; anything shorter starts on the best match. Once
   // the person moves, the highlight stays on that address while it is listed.
-  const exactIndex = options.findIndex((s) => s.email.toLowerCase() === term);
-  const defaultHighlight = options.length === 0 ? -1 : exactIndex >= 0 ? exactIndex : LOOKS_LIKE_EMAIL.test(term) ? -1 : 0;
-  const chosenIndex = chosen ? options.findIndex((s) => s.email === chosen) : -1;
+  const exactIndex = options.findIndex((o) => (o.kind === "group" ? o.name : o.person.email).toLowerCase() === term);
+  const firstPerson = options.findIndex((o) => o.kind === "person");
+  const defaultHighlight =
+    options.length === 0 ? -1 : exactIndex >= 0 ? exactIndex : LOOKS_LIKE_EMAIL.test(term) ? -1 : Math.max(firstPerson, 0);
+  const chosenIndex = chosen ? options.findIndex((o) => o.key === chosen) : -1;
   const highlight = chosenIndex >= 0 ? chosenIndex : defaultHighlight;
   // Typing something else starts again on the best match.
   useEffect(() => setChosen(null), [term]);
@@ -316,7 +355,10 @@ export function RecipientInput({
       seen.add(key);
       fresh.push(email);
     }
-    if (fresh.length > 0) onChange([...value, ...fresh]);
+    if (fresh.length === 0) return;
+    // What the person adds here is shown, not folded away at once.
+    setUnfolded(true);
+    onChange([...value, ...fresh]);
   };
 
   const addSuggestion = (email: string) => {
@@ -327,6 +369,20 @@ export function RecipientInput({
     setChosen(null);
     inputRef.current?.focus();
   };
+
+  const pick = (option: Option) => {
+    if (option.kind === "person") {
+      addSuggestion(option.person.email);
+      return;
+    }
+    changeDraft("");
+    setFlagged(false);
+    setOpen(false);
+    setChosen(null);
+    onPickGroup?.(option.name);
+  };
+
+  const folded = value.length > FOLD_ABOVE && !unfolded;
 
   const removeAt = (i: number) => onChange(value.filter((_, idx) => idx !== i));
 
@@ -371,11 +427,11 @@ export function RecipientInput({
     // A closed list (after Escape) reopens where it was, rather than one row on.
     if (!showList) {
       setOpen(true);
-      if (highlight < 0) setChosen(options[0].email);
+      if (highlight < 0) setChosen(options[0].key);
       return;
     }
     const next = highlight < 0 ? (step === 1 ? 0 : options.length - 1) : (highlight + step + options.length) % options.length;
-    setChosen(options[next].email);
+    setChosen(options[next].key);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -389,7 +445,7 @@ export function RecipientInput({
     const tab = e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey;
     if ((enter || tab) && showList && highlight >= 0 && options[highlight]) {
       e.preventDefault();
-      addSuggestion(options[highlight].email);
+      pick(options[highlight]);
       return;
     }
     if (enter) {
@@ -399,7 +455,9 @@ export function RecipientInput({
       return;
     }
     if (e.key === "Backspace" && draft === "" && value.length > 0) {
-      removeAt(value.length - 1);
+      // Never takes off an address that is folded out of sight.
+      if (folded) setUnfolded(true);
+      else removeAt(value.length - 1);
       return;
     }
     if (e.key === "ArrowDown" && options.length > 0) {
@@ -431,7 +489,7 @@ export function RecipientInput({
           }`}
           onClick={() => inputRef.current?.focus()}
         >
-          {value.map((email, i) => (
+          {(folded ? value.slice(0, FOLDED_TO) : value).map((email, i) => (
             <span
               key={`${email}-${i}`}
               className="zoiko-pill accent flex max-w-full items-center gap-1 !py-0.5"
@@ -451,6 +509,19 @@ export function RecipientInput({
               </button>
             </span>
           ))}
+          {value.length > FOLD_ABOVE && (
+            <button
+              type="button"
+              data-testid="recipient-fold"
+              onClick={(e) => {
+                e.stopPropagation();
+                setUnfolded(folded);
+              }}
+              className="rounded-md px-1.5 py-0.5 text-xs font-medium text-[var(--accent-ink)] hover:bg-[var(--s2)]"
+            >
+              {folded ? `+${value.length - FOLDED_TO} more` : "Show less"}
+            </button>
+          )}
           <input
             ref={inputRef}
             type="text"
@@ -503,8 +574,43 @@ export function RecipientInput({
               data-testid="recipient-suggestions"
               className="max-h-64 overflow-y-auto py-1"
             >
-              {options.map((s, i) => {
+              {options.map((option, i) => {
                 const active = i === highlight;
+                if (option.kind === "group") {
+                  return (
+                    <li
+                      key={option.key}
+                      id={optionId(i)}
+                      role="option"
+                      aria-selected={active}
+                      data-testid="group-suggestion"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        if (e.button === 0 && !e.ctrlKey) pick(option);
+                      }}
+                      onMouseMove={() => {
+                        if (!active) setChosen(option.key);
+                      }}
+                      className={`flex cursor-pointer items-center gap-2.5 px-3 py-2 ${active ? "bg-[var(--s2)]" : ""}`}
+                    >
+                      <span
+                        aria-hidden
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--accent)]/15 text-[var(--accent)]"
+                      >
+                        <Users className="h-4 w-4" />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm text-[var(--ink2)]">
+                          <Highlighted text={option.name} term={term} />
+                        </span>
+                        <span className="block truncate text-xs text-[var(--ink3)]">
+                          Contact group · {option.count} {option.count === 1 ? "contact" : "contacts"}
+                        </span>
+                      </span>
+                    </li>
+                  );
+                }
+                const s = option.person;
                 return (
                   <li
                     key={s.email}
@@ -553,7 +659,7 @@ export function RecipientInput({
               })}
             </ul>
             <div className="hidden items-center justify-between gap-3 border-t border-[var(--border)] px-3 py-1.5 text-[11px] text-[var(--ink3)] sm:flex">
-              <span>From your mail</span>
+              <span>{options.some((o) => o.kind === "group") ? "From your contacts and mail" : "From your mail"}</span>
               <span>
                 <kbd className="font-sans">↑</kbd> <kbd className="font-sans">↓</kbd> to move ·{" "}
                 <kbd className="font-sans">Enter</kbd> to add · <kbd className="font-sans">Esc</kbd> to close

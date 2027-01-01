@@ -53,6 +53,7 @@ import { AttachmentList } from "@/components/mail/AttachmentPreview";
 import { parseMailQuery } from "@/lib/mail-search";
 import { printMessages } from "@/lib/mail-print";
 import { MailRow, hashColor, avatarInitials, formatMailTime } from "@/components/mail/MailRow";
+import { ReadReceipts } from "@/components/mail/ReadReceipts";
 import { SnoozeMenu } from "@/components/mail/SnoozeMenu";
 import { folderLabel as railFolderLabel } from "@/components/mail/FolderRail";
 import { ApiError } from "@/lib/api-client";
@@ -1341,9 +1342,12 @@ function MessageBody({ message, revision }: { message: EmailMessage; revision: n
 function MessageHeader({
   message,
   actions,
+  shared,
 }: {
   message: EmailMessage;
   actions?: ReactNode;
+  /** Open in a shared inbox, not one's own mailbox. */
+  shared?: boolean;
 }) {
   const name = senderLabel(message);
   const address = senderAddress(message);
@@ -1359,6 +1363,7 @@ function MessageHeader({
         </div>
         <div className="mt-0.5 truncate text-[12px] text-[var(--ink3)]">To: {to.join(", ") || "—"}</div>
         {cc.length > 0 && <div className="mt-0.5 truncate text-[12px] text-[var(--ink3)]">Cc: {cc.join(", ")}</div>}
+        <ReadReceipts message={message} shared={shared} />
       </div>
       <div className="flex shrink-0 items-center gap-1">
         <time className="mr-1 text-[12px] text-[var(--ink3)]" dateTime={when} title={fullDate(when)}>
@@ -1903,7 +1908,7 @@ function ReadingPane({
             </div>
           ) : (
             <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-[0_1px_2px_rgba(0,0,0,0.06)]">
-              <MessageHeader message={m} />
+              <MessageHeader message={m} shared={Boolean(mailboxId)} />
               {statusCard && <div className="mt-4">{statusCard}</div>}
               <div className="mt-5 border-t border-[var(--border)] pt-5">
                 {restricted ? (

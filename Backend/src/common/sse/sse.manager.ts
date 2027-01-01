@@ -6,6 +6,7 @@ import { logger } from "../../config/logger.js";
 export type SSEEventType =
   | "NEW_MAIL"
   | "UNREAD_COUNT"
+  | "MAIL_READ"
   | "AI_EXTRACTION_DONE"
   | "AI_DRAFT_READY"
   | "NOTIFICATION"

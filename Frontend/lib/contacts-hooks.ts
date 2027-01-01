@@ -5,6 +5,7 @@ import {
   listContacts,
   getContact,
   getContactSummary,
+  getContactGroupMembers,
   createContact,
   updateContact,
   deleteContact,
@@ -47,11 +48,22 @@ export function useContactPages(params: Omit<ListContactsParams, "page" | "limit
   });
 }
 
-export function useContactSummary() {
+export function useContactSummary(enabled = true) {
   return useQuery({
     queryKey: ["contacts", "summary"],
     queryFn: getContactSummary,
+    enabled,
     staleTime: 30_000,
+  });
+}
+
+/** Read afresh each time a group is picked: the limits in it change with every send. */
+export function useContactGroupMembers(name: string, sendAsMailboxId?: string) {
+  return useQuery({
+    queryKey: ["contacts", "group-members", name, sendAsMailboxId ?? null],
+    queryFn: () => getContactGroupMembers(name, sendAsMailboxId),
+    staleTime: 0,
+    gcTime: 0,
   });
 }
 

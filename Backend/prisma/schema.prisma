@@ -736,6 +736,10 @@ model MailboxMessage {
   /// the whole time — snoozing is a view filter, not a move — so the
   /// snooze-wake worker only has to clear this column to bring it back.
   snoozedUntil DateTime?             @map("snoozed_until")
+  /// When the mailbox's owner first read a colleague's message; marking it
+  /// unread later does not clear it. Written only while the workspace has read
+  /// receipts on, and shown only to the sender (read-receipts.service.ts).
+  firstReadAt  DateTime?             @map("first_read_at")
   createdAt    DateTime              @default(now()) @map("created_at")
   updatedAt    DateTime              @updatedAt @map("updated_at")
   mailbox      Mailbox               @relation(fields: [mailboxId], references: [id], onDelete: Cascade)

@@ -10,7 +10,7 @@ import {
   type InboxView, type MailPreferences, type MarkReadDelay, type MessageDensity, type ReadingPanePosition,
 } from "@/lib/mail-preferences";
 import { applyThemePref, followSystemTheme, readThemePref, THEME_EVENT, type ThemePref } from "@/lib/theme";
-import { useSignature, useUpdateSignature } from "@/lib/mail-hooks";
+import { useMyMailbox, useSignature, useUpdateSignature } from "@/lib/mail-hooks";
 import { useProfile, useUpdateProfile } from "@/lib/auth-hooks";
 import { useSendDigest } from "@/lib/notifications-hooks";
 import { SettingsWorkspace } from "@/components/settings/SettingsWorkspace";
@@ -79,6 +79,7 @@ const select =
 export function MailboxPreferences({ section }: { section: SettingsSection }) {
   const { prefs, loaded, save: savePrefs } = useMailPreferences();
   const signature = useSignature();
+  const { data: mailbox } = useMyMailbox();
   const updateSignature = useUpdateSignature();
   const profile = useProfile();
   const updateProfile = useUpdateProfile();
@@ -233,7 +234,8 @@ export function MailboxPreferences({ section }: { section: SettingsSection }) {
                 onChange={(d) => setPref("density", d)}
               />
             </Row>
-            <Row icon={Clock} title="Mark as read" description="When a message you open stops counting as unread.">
+            <Row icon={Clock} title="Mark as read" description={`When a message you open stops counting as unread.${
+              mailbox?.readReceipts ? " Colleagues who write to you can see when you first read their message." : ""}`}>
               <select aria-label="Mark as read" className={select} value={String(v.markReadDelay)} disabled={!loaded}
                 onChange={(e) => setPref("markReadDelay", (e.target.value === "null" ? null : Number(e.target.value)) as MarkReadDelay)}>
                 {DELAY_OPTIONS.map((o) => <option key={String(o.value)} value={String(o.value)}>{o.label}</option>)}

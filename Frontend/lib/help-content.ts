@@ -70,6 +70,17 @@ export const HELP_ARTICLES: HelpArticle[] = [
     ],
   },
   {
+    id: "read-receipts",
+    category: "mail",
+    title: "Seeing when a colleague read your email",
+    keywords: "read receipt seen opened tracking",
+    body: [
+      "If your workspace has read receipts on, messages in Sent show when a colleague first read them. Only the sender can see this, and it does not cover people outside your workspace.",
+      "Read means the message was marked as read, which can happen without opening it. No read recorded does not always mean unread: they may have read it while receipts were off, or deleted it.",
+      "An owner (in General Settings) or an admin (in Workspace settings) turns this on or off. It is off to begin with.",
+    ],
+  },
+  {
     id: "attachments",
     category: "mail",
     title: "Attachments and previews",
@@ -148,6 +159,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
     keywords: "address book people directory favourite share group",
     body: [
       "Contacts keeps everyone you write to. Add details, tags and a company, mark favourites, and share a contact with your workspace when others should see it.",
+      "To write to a whole group, type its name in To, Cc or Bcc and pick it. You see who will be added, can leave people out, and can choose Bcc so they don't see each other's addresses.",
       "The directory lists your colleagues. A contact’s page shows your recent mail and meetings with them.",
     ],
   },

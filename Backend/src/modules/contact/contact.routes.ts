@@ -10,6 +10,7 @@ import {
   mergeContactsSchema,
   searchSchema,
   activitySchema,
+  groupMembersSchema,
 } from "./contact.schema.js";
 import * as controller from "./contact.controller.js";
 
@@ -26,6 +27,7 @@ contactRouter.get("/tags", controller.listTags);
 contactRouter.get("/suggest", controller.suggest);
 contactRouter.get("/directory", validate(searchSchema, "query"), controller.directory);
 contactRouter.get("/other", validate(searchSchema, "query"), controller.otherContacts);
+contactRouter.get("/groups/members", validate(groupMembersSchema, "query"), controller.groupMembers);
 contactRouter.get("/activity", validate(activitySchema, "query"), controller.activity);
 contactRouter.get("/duplicates", controller.duplicates);
 contactRouter.post("/", validate(createContactSchema), controller.create);

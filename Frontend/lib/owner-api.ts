@@ -433,12 +433,14 @@ export interface GeneralWorkspaceSettings {
   emailNotifications: boolean;
   digestFrequency: "daily" | "weekly" | "none";
   theme: "light" | "dark" | "system";
+  /** Senders see when colleagues first read their messages. */
+  readReceipts: boolean;
   timezone: string;
   language: string;
 }
 
 export type UpdateGeneralSettingsInput = Partial<
-  Pick<GeneralWorkspaceSettings, "emailNotifications" | "digestFrequency" | "theme">
+  Pick<GeneralWorkspaceSettings, "emailNotifications" | "digestFrequency" | "theme" | "readReceipts">
 >;
 
 export async function getGeneralSettings(): Promise<GeneralWorkspaceSettings> {

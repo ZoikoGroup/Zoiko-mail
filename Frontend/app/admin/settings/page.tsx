@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ApiError } from "@/lib/api-client";
 import { useSettings, useUpdateWorkspaceSettings } from "@/lib/admin-hooks";
 import { useCan } from "@/lib/admin-capabilities";
+import { useGeneralSettings, useUpdateGeneralSettings } from "@/lib/owner-hooks";
 import {
   Card,
   InlineError,
@@ -13,10 +14,48 @@ import {
   PageHeader,
   Pill,
   Row,
+  ToggleRow,
 } from "@/components/admin/ui";
 
 /** The screen shows "—" where a value is unset; it is not a value to save. */
 const EMPTY_MARKER = "—";
+
+/**
+ * Whether senders see when colleagues read their mail: the same workspace
+ * setting as on the owner's General Settings. Saved as it is switched, apart
+ * from the form above, which saves the tenant profile.
+ */
+function ReadReceiptsCard({ canWrite }: { canWrite: boolean }) {
+  const { data, isLoading, error, refetch } = useGeneralSettings();
+  const save = useUpdateGeneralSettings();
+  const on = save.isPending ? Boolean(save.variables?.readReceipts) : Boolean(data?.readReceipts);
+
+  if (isLoading || (error && !data)) {
+    return (
+      <Card title="Read receipts">
+        {isLoading ? <LoadingRows rows={1} /> : <InlineError message={error!.message} onRetry={refetch} />}
+      </Card>
+    );
+  }
+  return (
+    <Card title="Read receipts">
+      {save.error && (
+        <InlineError
+          title="Could not save your change"
+          message={save.error instanceof ApiError ? save.error.readableMessage : "Please try again."}
+        />
+      )}
+      <ToggleRow
+        label="Show senders when colleagues read their mail"
+        detail="For mail between people in this workspace. Only the sender sees it, and readers are told. Nothing is recorded while this is off."
+        enabled={on}
+        locked={!canWrite}
+        disabled={save.isPending}
+        onToggle={() => save.mutate({ readReceipts: !on })}
+      />
+    </Card>
+  );
+}
 
 export default function AdminSettingsPage() {
   const can = useCan();
@@ -233,6 +272,8 @@ export default function AdminSettingsPage() {
           );
         })}
       </Card>
+
+      <ReadReceiptsCard canWrite={canWrite} />
 
       {/*
         Read-only on purpose. These values are enforced by the session layer, not
