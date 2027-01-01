@@ -54,7 +54,15 @@ export type RelayStatus =
   | { state: "VERIFYING"; pending: VerificationType[] }
   | { state: "READY" };
 
-const fqdnOf = (name: string, domain: string) => (name === "@" || name === "" ? domain : name.endsWith(`.${domain}`) ? name : `${name}.${domain}`);
+/**
+ * Azure names the apex record with the domain itself (not "@"), and the DKIM
+ * records relative to it. Accept all three shapes so neither is doubled.
+ */
+const fqdnOf = (name: string, domain: string) => {
+  const host = name.trim().toLowerCase().replace(/\.$/, "");
+  if (host === "@" || host === "" || host === domain) return domain;
+  return host.endsWith(`.${domain}`) ? host : `${host}.${domain}`;
+};
 
 /** Statuses meaning Azure is already working on a proof: do not restart it. */
 const IN_FLIGHT = new Set(["VerificationRequested", "VerificationInProgress"]);
