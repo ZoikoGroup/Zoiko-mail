@@ -34,7 +34,9 @@ test("a real answer is composed, edited, sent and read by its recipient, formatt
   console.log(`\nANSWER:\n${await answer.innerText()}`);
   await answer.getByRole("button", { name: "Compose Email" }).click();
   await expect(editor(page).locator("ol > li")).toHaveCount(3);
-  await expect(editor(page).locator("strong").first()).toHaveText(/save your work/i);
+  // Alet may put other words in bold too, so every bold phrase has to arrive.
+  const bold = await editor(page).locator("strong").allInnerTexts();
+  expect(bold.join(" | ")).toMatch(/save your work/i);
   const subject = await composer(page).getByLabel("Subject").inputValue();
   const body = await editor(page).innerText();
   console.log(`\nCOMPOSER:\nSubject: ${subject}\n${body}`);
@@ -62,7 +64,7 @@ test("a real answer is composed, edited, sent and read by its recipient, formatt
   const received = recipient.page.getByRole("article", { name: subject }).frameLocator("iframe").locator("body");
   await expect(received).toContainText("This line was added by hand.", { timeout: 30_000 });
   await expect(received.locator("ol > li")).toHaveCount(3);
-  await expect(received.locator("strong").first()).toHaveText(/save your work/i);
+  expect(await received.locator("strong").allInnerTexts()).toEqual(bold);
   await recipient.page.screenshot({ path: info.outputPath("real-received.png") });
   await recipient.context.close();
 });
