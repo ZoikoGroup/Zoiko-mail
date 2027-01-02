@@ -92,6 +92,28 @@ export function clearHistory(person?: string): void {
   }
 }
 
+/** The theme chosen in the chat: one for the public pages, one for the mail app. */
+const themePlace = (inApp?: boolean) => (inApp ? "zoiko-alet-theme:app" : "zoiko-alet-theme");
+
+export function readTheme(inApp?: boolean): "dark" | "light" | null {
+  try {
+    const kept = localStorage.getItem(themePlace(inApp));
+    return kept === "dark" || kept === "light" ? kept : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Null forgets the choice. Where nothing can be kept, it lasts for this visit. */
+export function saveTheme(theme: "dark" | "light" | null, inApp?: boolean): void {
+  try {
+    if (theme) localStorage.setItem(themePlace(inApp), theme);
+    else localStorage.removeItem(themePlace(inApp));
+  } catch {
+    // As above.
+  }
+}
+
 /** An answer as it may be shown again much later. */
 export function answerToKeep(answer: unknown): unknown {
   // Rating needs the session that asked, and an incident passes.

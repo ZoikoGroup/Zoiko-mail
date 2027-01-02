@@ -9,7 +9,7 @@ import { HelpLink } from "./ChatBoundary";
 import { looksLikeSecret } from "./secret-screen";
 import { Out, type PastChat, type Preferences, type Turn, type View, type ViewContext } from "./parts";
 import s from "./public-alet.module.css";
-import { MAX_CHATS, answerToKeep, clearHistory, onHistoryCleared, readHistory, saveHistory, type StoredChat } from "./history";
+import { MAX_CHATS, answerToKeep, clearHistory, onHistoryCleared, readHistory, readTheme, saveHistory, saveTheme, type StoredChat } from "./history";
 import { smallTalk } from "./small-talk";
 import { t } from "./text";
 import { canListen, listen, readyVoice, stopReading, type Listening } from "./voice";
@@ -139,15 +139,10 @@ export default function PublicAlet({ frame, inlineOnPhones, inApp, person }: { f
   // the chat follows the app's own theme until another one is chosen here.
   const [theme, setTheme] = useState<"dark" | "light" | null>(null);
   const [appDark, setAppDark] = useState(false);
-  const themeKey = inApp ? "zoiko-alet-theme:app" : "zoiko-alet-theme";
   const dark = theme ? theme === "dark" : appDark;
   useEffect(() => {
-    try {
-      const kept = localStorage.getItem(themeKey);
-      if (kept === "dark" || kept === "light") setTheme(kept);
-    } catch {
-      // The browser keeps nothing: the theme lasts for this visit.
-    }
+    const kept = readTheme(inApp);
+    if (kept) setTheme(kept);
     if (!inApp) return;
     const page = document.documentElement;
     const follow = () => setAppDark(page.classList.contains("dark"));
@@ -155,17 +150,12 @@ export default function PublicAlet({ frame, inlineOnPhones, inApp, person }: { f
     const watch = new MutationObserver(follow);
     watch.observe(page, { attributes: true, attributeFilter: ["class"] });
     return () => watch.disconnect();
-  }, [inApp, themeKey]);
+  }, [inApp]);
   const switchTheme = () => {
     // Back to the theme it would have anyway: it follows that one again.
     const next = !dark === appDark ? null : dark ? "light" : "dark";
     setTheme(next);
-    try {
-      if (next) localStorage.setItem(themeKey, next);
-      else localStorage.removeItem(themeKey);
-    } catch {
-      // As above.
-    }
+    saveTheme(next, inApp);
   };
   // Bumped by "End and clear": everything below remounts, so a reply still on
   // its way belongs to a chat that no longer exists.
