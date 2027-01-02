@@ -16,9 +16,10 @@ import {
 } from "@/lib/domains-hooks";
 import { DnsRecordsTable } from "./DnsRecordsTable";
 import { DomainConfigPanel } from "./DomainConfigPanel";
+import { ServiceDnsPanel } from "./ServiceDnsPanel";
 import { PURPOSE_LABEL, STATUS_LABEL, STATUS_TONE, absoluteTime, relativeTime } from "./format";
 
-type Tab = "records" | "settings" | "history";
+type Tab = "records" | "zoikodomains" | "settings" | "history";
 
 /**
  * One domain, end to end: where it is in its lifecycle, what to publish,
@@ -156,7 +157,7 @@ export function DomainCard({ domain, canManage }: { domain: DomainDetail; canMan
 
         {!zoiko && (
           <div role="tablist" aria-label={`${domain.domainName} sections`} className="flex gap-1 border-b border-[var(--border)] px-3 pt-2">
-            {(["records", "settings", "history"] as const).map((key) => (
+            {(["records", "zoikodomains", "settings", "history"] as const).map((key) => (
               <button
                 key={key}
                 type="button"
@@ -165,7 +166,7 @@ export function DomainCard({ domain, canManage }: { domain: DomainDetail; canMan
                 onClick={() => setTab(key)}
                 className={`-mb-px border-b-2 px-3 py-2 text-[12px] font-semibold capitalize ${tab === key ? "border-[var(--accent)] text-[var(--ink)]" : "border-transparent text-[var(--ink3)] hover:text-[var(--ink2)]"}`}
               >
-                {key === "records" ? `DNS records (${domain.records.length})` : key}
+                {key === "records" ? `DNS records (${domain.records.length})` : key === "zoikodomains" ? "ZoikoDomains DNS" : key}
               </button>
             ))}
           </div>
@@ -175,6 +176,8 @@ export function DomainCard({ domain, canManage }: { domain: DomainDetail; canMan
           <p className="px-4 py-4 text-[12px] text-[var(--ink3)]">Managed by Zoiko Mail. Nothing to publish.</p>
         ) : tab === "records" ? (
           <DnsRecordsTable records={domain.records} provider={domain.dnsProvider} />
+        ) : tab === "zoikodomains" ? (
+          <ServiceDnsPanel domain={domain} canManage={canManage} />
         ) : tab === "settings" ? (
           <DomainConfigPanel domain={domain} canManage={canManage} />
         ) : (

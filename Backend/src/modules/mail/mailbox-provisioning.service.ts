@@ -16,6 +16,7 @@ import { stalwartClient } from "../stalwart/stalwart.client.js";
 import { StalwartError, type HostedAccount, type MailHostingProvider } from "../stalwart/stalwart.types.js";
 import type { ProvisionMailboxInput } from "./mail.schema.js";
 import { credentialRef, ownershipMarker } from "./mailbox-identity.js";
+import { azureRelayService } from "../azure-acs/azure-acs.service.js";
 
 interface ProvisioningContext {
   tenantId: string;
@@ -441,6 +442,11 @@ export class MailboxProvisioningService {
       }
       throw error;
     }
+
+    // Create the matching sender username at the Azure relay so the mailbox
+    // can send at once. Not awaited: the mailbox exists either way, and if
+    // this loses a race with the first send the relay-refusal self-heal fixes it.
+    void azureRelayService.ensureSenderFor(address, input.displayName.trim()).catch(() => undefined);
 
     if (zoikoStore) {
       // Nothing to provision: the mailbox is ready the moment its row

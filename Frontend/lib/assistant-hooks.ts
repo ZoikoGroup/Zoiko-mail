@@ -7,6 +7,8 @@ import {
   getAssistantConversation,
   listAssistantConversations,
   renameAssistantConversation,
+  checkDraft,
+  sketchEmail,
   type AssistantConversation,
 } from "./assistant-api";
 
@@ -40,6 +42,15 @@ export function useAskAssistant() {
       qc.invalidateQueries({ queryKey: LIST });
     },
   });
+}
+
+// The composer's writing tools. Their answers belong to the open composer only, so nothing is cached.
+export function useCheckDraft() {
+  return useMutation({ mutationFn: checkDraft });
+}
+
+export function useSketchEmail() {
+  return useMutation({ mutationFn: sketchEmail });
 }
 
 export function useRenameAssistantConversation() {

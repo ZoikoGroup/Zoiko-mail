@@ -269,22 +269,22 @@ model TenantMembership {
 }
 
 model RefreshToken {
-  id          String    @id @default(uuid()) @db.Uuid
-  userId      String    @map("user_id") @db.Uuid
-  tenantId    String    @map("tenant_id") @db.Uuid
-  tokenHash   String    @unique @map("token_hash")
-  expiresAt   DateTime  @map("expires_at")
-  revokedAt   DateTime? @map("revoked_at")
+  id            String    @id @default(uuid()) @db.Uuid
+  userId        String    @map("user_id") @db.Uuid
+  tenantId      String    @map("tenant_id") @db.Uuid
+  tokenHash     String    @unique @map("token_hash")
+  expiresAt     DateTime  @map("expires_at")
+  revokedAt     DateTime? @map("revoked_at")
   /**
    * Where this session was opened from — added by 20260917010000 for the
    * "active sessions" screen, which the same merge dropped. Kept because the
    * columns exist and because revoking a session you cannot identify is not
    * a feature anyone can use.
    */
-  deviceLabel String?   @map("device_label")
-  ipAddress   String?   @map("ip_address")
-  userAgent   String?   @map("user_agent")
-  lastUsedAt  DateTime? @map("last_used_at")
+  deviceLabel   String?   @map("device_label")
+  ipAddress     String?   @map("ip_address")
+  userAgent     String?   @map("user_agent")
+  lastUsedAt    DateTime? @map("last_used_at")
   /// The sign-in this row belongs to: the `sid` both tokens of the pair carry,
   /// kept across rotations. Every request checks that its session still has a
   /// live row, which is what lets one device be signed out without the rest
@@ -294,9 +294,9 @@ model RefreshToken {
   /// signal; a token ended on purpose (sign-out, a revoked device, an admin
   /// containing an account) is just a stale tab and must not be read as one.
   revokedReason String?   @map("revoked_reason")
-  createdAt   DateTime  @default(now()) @map("created_at")
-  tenant      Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  user        AppUser   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt     DateTime  @default(now()) @map("created_at")
+  tenant        Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user          AppUser   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, tenantId])
   @@index([sessionId])
@@ -878,6 +878,15 @@ model MailDomain {
   verificationDeadlineAt DateTime?                @map("verification_deadline_at")
   sendingSuspendedAt     DateTime?                @map("sending_suspended_at")
   suspensionReason       String?                  @map("suspension_reason")
+  /// Admin-curated, editable DNS record set for the ZoikoDomains integration
+  /// (separate from the internal verifier's derived `records`). An array of
+  /// { type, name, value, priority, purpose }. Delivered to ZoikoDomains only
+  /// once `serviceDnsPublishedAt` is set (the admin's "Submit") — all at once.
+  serviceDnsRecords      Json?                    @map("service_dns_records")
+  serviceDnsPublishedAt  DateTime?                @map("service_dns_published_at")
+  /// Bumped on every publish (admin "Submit"), so ZoikoDomains can detect an
+  /// updated set and re-apply it. Lets the admin update and re-send anytime.
+  serviceDnsVersion      Int                      @default(0) @map("service_dns_version")
   createdAt              DateTime                 @default(now()) @map("created_at")
   updatedAt              DateTime                 @updatedAt @map("updated_at")
   tenant                 Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
@@ -3170,7 +3179,7 @@ model PublicAletContentVersion {
   updatedAt         DateTime                @updatedAt @map("updated_at")
   content           PublicAletContent       @relation(fields: [contentId], references: [id], onDelete: Restrict)
 
-  passages          PublicAletSearchPassage[]
+  passages PublicAletSearchPassage[]
 
   @@unique([contentId, locale, version])
   @@index([status, locale])
@@ -3181,13 +3190,13 @@ model PublicAletContentVersion {
 /// their meaning as numbers. Triggers refuse anything unpublished and remove
 /// passages when their version is withdrawn or replaced. Can be rebuilt.
 model PublicAletSearchPassage {
-  id             String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  versionId      String                  @map("version_id") @db.Uuid
+  id             String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  versionId      String                   @map("version_id") @db.Uuid
   position       Int
   text           String
-  embedding      Float[]                 @db.Real
-  embeddingModel String                  @map("embedding_model")
-  createdAt      DateTime                @default(now()) @map("created_at")
+  embedding      Float[]                  @db.Real
+  embeddingModel String                   @map("embedding_model")
+  createdAt      DateTime                 @default(now()) @map("created_at")
   version        PublicAletContentVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
 
   @@unique([versionId, embeddingModel, position])
@@ -3345,4 +3354,46 @@ enum PublicAletVersionStatus {
   PUBLISHED
   SUPERSEDED
   WITHDRAWN
+}
+
+/// A trusted machine caller (ZoikoDomains) that exchanges client credentials
+/// for a short-lived service token. tenantId/membershipId name the admin
+/// workspace membership this client acts as when it later calls tenant routes.
+/// Scalar columns (no FK) on purpose: this migration adds one table and
+/// touches nothing existing; the relations are added in a later phase when the
+/// service token is wired to tenant-scoped routes.
+model ServiceClient {
+  id           String    @id @default(uuid()) @db.Uuid
+  clientId     String    @unique @map("client_id")
+  secretHash   String    @map("secret_hash")
+  label        String
+  tenantId     String    @map("tenant_id") @db.Uuid
+  membershipId String    @map("membership_id") @db.Uuid
+  scopes       String[]  @default([])
+  active       Boolean   @default(true)
+  lastUsedAt   DateTime? @map("last_used_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  @@index([clientId])
+  @@map("service_clients")
+}
+
+/// A single-use, short-lived ticket that logs a ZoikoDomains customer into
+/// their own mailbox (MEMBER webmail) without a password. Minted by the
+/// service API for a mailbox in the admin workspace, then consumed exactly
+/// once at /auth/sso/exchange. The raw ticket is never stored — only its
+/// SHA-256 hash. Scalar columns (no FK), matching the ServiceClient approach.
+model SsoTicket {
+  id           String    @id @default(uuid()) @db.Uuid
+  tokenHash    String    @unique @map("token_hash")
+  tenantId     String    @map("tenant_id") @db.Uuid
+  membershipId String    @map("membership_id") @db.Uuid
+  mailboxId    String    @map("mailbox_id") @db.Uuid
+  expiresAt    DateTime  @map("expires_at")
+  consumedAt   DateTime? @map("consumed_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  @@index([tokenHash])
+  @@map("sso_tickets")
 }

@@ -39,6 +39,9 @@ function ToolbarButton({
   );
 }
 
+/** How an email being written looks, in the editor and wherever its text is shown again. */
+export const EMAIL_TEXT = "zm-email-text prose prose-sm max-w-none text-sm text-[var(--ink)]";
+
 /**
  * The B/I/U/S/H/bullets/numbers/quote/code/clear toolbar + editable area
  * for compose. Emits both HTML (for htmlBody) and plain text (for textBody,
@@ -51,11 +54,14 @@ export function RichTextEditor({
   onChange,
   placeholder = "Write your message…",
   autoFocus = false,
+  toolbarEnd,
 }: {
   initialHtml: string;
   onChange: (html: string, text: string) => void;
   placeholder?: string;
   autoFocus?: boolean;
+  /** A tool that works on the whole email, at the right-hand end of the toolbar. */
+  toolbarEnd?: (editor: Editor) => React.ReactNode;
 }) {
   const editor = useEditor({
     extensions: [
@@ -69,8 +75,7 @@ export function RichTextEditor({
     immediatelyRender: false,
     editorProps: {
       attributes: {
-        class:
-          "prose prose-sm max-w-none min-h-[200px] px-3 py-2.5 text-sm text-[var(--ink)] focus:outline-none",
+        class: `${EMAIL_TEXT} min-h-[200px] px-3 py-2.5 focus:outline-none`,
       },
     },
     onUpdate: ({ editor: e }) => {
@@ -96,13 +101,13 @@ export function RichTextEditor({
 
   return (
     <div className="overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--surface)]">
-      <Toolbar editor={editor} />
+      <Toolbar editor={editor} end={toolbarEnd?.(editor)} />
       <EditorContent editor={editor} />
     </div>
   );
 }
 
-function Toolbar({ editor }: { editor: Editor }) {
+function Toolbar({ editor, end }: { editor: Editor; end?: React.ReactNode }) {
   const setLink = () => {
     const previous = editor.getAttributes("link").href as string | undefined;
     const url = window.prompt("Link URL", previous ?? "https://");
@@ -155,6 +160,8 @@ function Toolbar({ editor }: { editor: Editor }) {
       <ToolbarButton title="Clear formatting" onClick={() => editor.chain().focus().clearNodes().unsetAllMarks().run()}>
         <RemoveFormatting className="h-3.5 w-3.5" />
       </ToolbarButton>
+
+      {end}
     </div>
   );
 }

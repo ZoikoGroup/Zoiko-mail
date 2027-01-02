@@ -10,12 +10,15 @@ import type { EmailMessage, EmailMessageSummary } from "./mail-api";
  * own words and fold the history behind a "…" toggle, and so does this.
  */
 
+/** The line above a quoted or forwarded original: "On … wrote:", "---- Forwarded message ----". */
+const QUOTE_HEADING = [/^On .{4,240}wrote:\s*$/i, /^-{2,}\s*(Original|Forwarded) message\s*-*$/i];
+
 /** Where quoted history begins in plain text (the server uses the same rules for snippets). */
-const QUOTE_START = [
-  /^On .{4,240}wrote:\s*$/i,
-  /^-{2,}\s*(Original|Forwarded) message\s*-*$/i,
-  /^>/,
-];
+const QUOTE_START = [...QUOTE_HEADING, /^>/];
+
+export function isQuoteHeading(line: string): boolean {
+  return QUOTE_HEADING.some((pattern) => pattern.test(line.trim()));
+}
 
 /** Plain text split into what this message says and what it quotes. */
 export function splitTextQuote(text: string): { own: string; quoted: string | null } {

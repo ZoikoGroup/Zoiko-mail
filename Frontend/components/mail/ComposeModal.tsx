@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { X, Save, AlertCircle, CheckCircle2, Paperclip, ChevronDown, ChevronRight } from "lucide-react";
 import { useComposerSubmit, type ComposerMode, useSignature, useSendableMailboxes } from "@/lib/mail-hooks";
@@ -26,9 +26,13 @@ import {
 import type { MailAttachment, MailItem } from "@/lib/mail-api";
 import { forwardSubject, quotedOriginal, replyRecipients, replySubject } from "@/lib/mail-reply";
 import { formatBytes } from "@/lib/file-kind";
+import type { StartingEmail } from "@/lib/answer-email";
 import { RecipientInput } from "@/components/mail/RecipientInput";
 import { RichTextEditor } from "@/components/mail/RichTextEditor";
 import { SendMenu } from "@/components/mail/SendMenu";
+import { Modal } from "@/components/ui/Modal";
+import { AletCheck } from "@/components/mail/AletCheck";
+import { Sketch } from "@/components/mail/Sketch";
 import {
   AttachmentTile,
   FilePreview,
@@ -86,6 +90,8 @@ export function ComposeModal({
   onClose,
   defaultSendAsMailboxId,
   initialTo,
+  startWith,
+  onDone,
 }: {
   open: boolean;
   mode: ComposerMode;
@@ -93,12 +99,22 @@ export function ComposeModal({
   onClose: () => void;
   /** Recipients a new message starts with (Email from Contacts). */
   initialTo?: string[];
+  /**
+   * An email a new message starts with (Compose Email under one of Alet's
+   * answers), above the signature. It opens over another page, so closing it
+   * or pressing Back first asks about changes that are not in Drafts.
+   */
+  startWith?: StartingEmail | null;
+  /** The message was sent, scheduled or saved, and the composer is closing. */
+  onDone?: (action: "send" | "draft" | "schedule") => void;
   /** Reply from a shared inbox as that inbox, rather than as oneself. */
   defaultSendAsMailboxId?: string | null;
 }) {
   const submit = useComposerSubmit();
   const qc = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  // The composer's own window, which Alet and Sketch open inside.
+  const [dialog, setDialog] = useState<HTMLDivElement | null>(null);
   // The From options. A workspace with no shared mailboxes gets exactly one
   // entry, and the picker stays hidden — nobody should have to choose between
   // one thing.
@@ -223,6 +239,14 @@ export function ComposeModal({
   const fullText = bodyText + (quote?.textSuffix ?? "");
   const fullHtml = bodyHtml + (quote?.htmlSuffix ?? "");
 
+  // What would be lost if the composer closed now: anything that differs from
+  // the email it started with and from the last save.
+  const guarded = open && Boolean(startWith);
+  const content = JSON.stringify([subject, to, cc, bcc, fullHtml]);
+  const keptRef = useRef("");
+  const unsaved = guarded && (content !== keptRef.current || files.length > 0);
+  const [askingToClose, setAskingToClose] = useState(false);
+
   // Reset the form whenever the composer opens for a new context.
   useEffect(() => {
     if (!open) {
@@ -253,6 +277,7 @@ export function ComposeModal({
     unreportedRef.current = { refusals: [], stuck: [] };
     pickNoticeRef.current = null;
     leftoverRef.current = { to: "", cc: "", bcc: "" };
+    setAskingToClose(false);
     fileKeysRef.current = new WeakMap();
     actionKeysRef.current = new Map();
     sendUnconfirmedRef.current = false;
@@ -286,12 +311,15 @@ export function ComposeModal({
     setCc([]);
     setBcc([]);
     const sig = sigData?.signature;
-    const initial = sig ? `<p></p><p>--</p><p>${sig.replace(/\n/g, "<br/>")}</p>` : "";
+    const start = mode === "new" ? startWith : null;
+    const initial = (start?.html ?? "") + (sig ? `<p></p><p>--</p><p>${sig.replace(/\n/g, "<br/>")}</p>` : "");
+    const initialText = (start?.text ?? "") + (sig ? `\n\n--\n${sig}` : "");
     setBodyHtml(initial);
-    setBodyText(sig ? `\n\n--\n${sig}` : "");
-    initialTextRef.current = sig ? `\n\n--\n${sig}` : "";
+    setBodyText(initialText);
+    initialTextRef.current = initialText;
     setDraftId(null);
-    if (mode === "new") setSubject("");
+    keptRef.current = JSON.stringify([start?.subject ?? "", initialTo ?? [], [], [], initial]);
+    if (mode === "new") setSubject(start?.subject ?? "");
     else if (mode === "forward") setSubject(forwardSubject(source?.message?.subject));
     else setSubject(replySubject(source?.message?.subject));
   }, [open, mode, source?.messageId]);
@@ -506,6 +534,8 @@ export function ComposeModal({
       ? typed || files.length > 0
       : typed || subject.trim().length > 0 || to.length > 0 || files.length > 0;
     if (!hasContent) return;
+    // The server keeps no draft without a recipient, so there is nothing to try yet.
+    if (startWith && !draftIdRef.current && to.length === 0) return;
 
     // The session this save belongs to: if the composer is opened again for
     // another message meanwhile, the save stops and leaves that one alone.
@@ -515,7 +545,8 @@ export function ComposeModal({
       if (busyRef.current || !current()) return;
       setSaving(true);
       try {
-        const existing = draftIdRef.current;
+        // One being created right now was started with earlier content.
+        const existing = draftIdRef.current ?? creatingRef.current;
         const id = await ensureDraft();
         if (!current()) return;
         // A draft created just now already holds this content (apart from
@@ -527,6 +558,8 @@ export function ComposeModal({
         // Not while a file the mailbox had no room for is waiting: the draft
         // doesn't have it, so it isn't saved as it stands.
         if (!filesRef.current.some((file) => noRoomRef.current.has(file))) setSavedAt(new Date());
+        // A draft keeps its last recipient, so one without any is not saved as it stands.
+        if (to.length > 0) keptRef.current = content;
       } catch {
         // Autosave failures stay silent — they shouldn't interrupt typing.
         // (A file refused, or held back by a full mailbox, is still said at
@@ -540,6 +573,51 @@ export function ComposeModal({
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bodyText, bodyHtml, subject, to, cc, bcc, files, open]);
+
+  // Opened over another page, the composer has its own step in the browser's
+  // history: Back closes it, as it does a page, and leaves the page under it.
+  const steppedRef = useRef(false);
+  const step = useCallback(() => {
+    window.history.pushState(null, "", window.location.href);
+    steppedRef.current = true;
+  }, []);
+  /** Closes the composer, and takes its step out of the history again. */
+  const finish = () => {
+    if (steppedRef.current) {
+      steppedRef.current = false;
+      window.history.back();
+    }
+    onClose();
+  };
+  const requestClose = () => {
+    if (busy) return;
+    if (unsaved) setAskingToClose(true);
+    else finish();
+  };
+  const onBackRef = useRef(() => {});
+  onBackRef.current = () => {
+    steppedRef.current = false;
+    if (busy || unsaved) step();
+    requestClose();
+  };
+  useEffect(() => {
+    if (!guarded) return;
+    step();
+    const onBack = () => onBackRef.current();
+    window.addEventListener("popstate", onBack);
+    return () => window.removeEventListener("popstate", onBack);
+  }, [guarded, step]);
+  // A reload or a closed tab: the browser asks.
+  useEffect(() => {
+    if (!unsaved) return;
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [unsaved]);
+  const keepEditing = useCallback(() => setAskingToClose(false), []);
 
   if (!open) return null;
 
@@ -689,7 +767,10 @@ export function ComposeModal({
       }
       // Sent or scheduled: the lists change, whichever message the composer holds now.
       void qc.invalidateQueries({ queryKey: ["mail"] });
-      if (current()) onClose();
+      if (current()) {
+        onDone?.(action);
+        finish();
+      }
     } catch (err) {
       if (!current()) return;
       setNotice({
@@ -719,8 +800,9 @@ export function ComposeModal({
       {/* Not closable while a Send, Schedule or Save draft is under way:
           opening the composer again for another message would leave that
           action stopped half-way, with the message still in Drafts. */}
-      <div className="absolute inset-0 bg-black/50" onClick={busy ? undefined : onClose} />
+      <div className="absolute inset-0 bg-black/50" onClick={requestClose} />
       <div
+        ref={setDialog}
         role="dialog"
         aria-label={MODE_TITLE[mode]}
         className="relative flex max-h-[92vh] w-full max-w-2xl flex-col rounded-t-2xl bg-[var(--surface)] shadow-[var(--sh3)] sm:rounded-2xl"
@@ -733,7 +815,7 @@ export function ComposeModal({
               {saving ? "Saving…" : savedAt ? `Draft saved ${savedAt.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}` : ""}
             </span>
             <button
-              onClick={onClose}
+              onClick={requestClose}
               disabled={busy}
               aria-label="Close"
               title={busy ? "Wait until this finishes" : undefined}
@@ -848,6 +930,19 @@ export function ComposeModal({
               setBodyHtml(html);
               setBodyText(text);
             }}
+            toolbarEnd={(editor) => (
+              <div className="ml-auto flex items-center gap-1.5">
+                <AletCheck editor={editor} host={dialog} mailboxId={sendAsMailboxId || undefined} disabled={busy} />
+                <Sketch
+                  editor={editor}
+                  host={dialog}
+                  mailboxId={sendAsMailboxId || undefined}
+                  disabled={busy}
+                  subject={subject}
+                  onSubject={setSubject}
+                />
+              </div>
+            )}
           />
 
           {/* The original, sent below the reply; collapsed like a mail client's "…" */}
@@ -978,6 +1073,41 @@ export function ComposeModal({
       {previewIndex !== null && (
         <FilePreview items={previewItems} startIndex={previewIndex} onClose={() => setPreviewIndex(null)} />
       )}
+
+      <Modal
+        open={askingToClose}
+        onClose={keepEditing}
+        title="Close this email?"
+        size="sm"
+        footer={
+          <>
+            <button type="button" className="zoiko-btn crit" onClick={finish}>
+              {draftId ? "Discard changes" : "Discard"}
+            </button>
+            <button type="button" className={`zoiko-btn ${to.length > 0 ? "" : "pri"}`} onClick={keepEditing}>
+              Keep editing
+            </button>
+            {to.length > 0 && (
+              <button
+                type="button"
+                className="zoiko-btn pri"
+                onClick={() => {
+                  setAskingToClose(false);
+                  void run("draft");
+                }}
+              >
+                Save to Drafts
+              </button>
+            )}
+          </>
+        }
+      >
+        <p className="text-sm text-[var(--ink2)]">
+          {to.length > 0
+            ? "Your latest changes aren't in Drafts yet. If you discard them, they can't be brought back."
+            : "Your changes aren't saved. To keep this email in Drafts, go back and add at least one recipient."}
+        </p>
+      </Modal>
     </div>
   );
 }

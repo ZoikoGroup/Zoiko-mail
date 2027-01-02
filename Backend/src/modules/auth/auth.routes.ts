@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Router, type Request, type Response, type NextFunction } from "express";
 import {
   authenticate,
   crossTenantScope,
@@ -28,6 +28,20 @@ import {
 import * as authController from "./auth.controller.js";
 import { verifyOtpSchema } from "./otp.schema.js";
 import { requireFlag } from "../../common/flags/index.js";
+import { env } from "../../config/env.js";
+import { AppError } from "../../common/errors/AppError.js";
+import { ErrorCodes } from "../../common/errors/errorCodes.js";
+import { ssoExchangeSchema } from "../service/sso.schema.js";
+import * as ssoController from "../service/sso.controller.js";
+
+/** The SSO exchange exists only while the service API is enabled; dark otherwise. */
+function requireServiceApi(_req: Request, _res: Response, next: NextFunction): void {
+  if (!env.SERVICE_API_ENABLED) {
+    next(new AppError("Not found", 404, ErrorCodes.NOT_FOUND));
+    return;
+  }
+  next();
+}
 
 const authRouter = Router();
 
@@ -89,6 +103,17 @@ authRouter.post(
 );
 
 authRouter.post("/login", loginRateLimit, validate(loginSchema), authController.login);
+
+// SSO exchange for the ZoikoDomains integration: a one-time ticket, minted by
+// the service API, is swapped here for a MEMBER webmail session. Rate-limited
+// like a sign-in because it issues one. Dark unless the service API is enabled.
+authRouter.post(
+  "/sso/exchange",
+  requireServiceApi,
+  loginRateLimit,
+  validate(ssoExchangeSchema),
+  ssoController.exchange
+);
 
 // Google sign-in, in one step: selecting an account lands the user in their
 // own workspace. Google has already verified the address and asserts it in a

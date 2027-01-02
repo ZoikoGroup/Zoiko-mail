@@ -24,13 +24,22 @@ export type ChatTurn =
 
 export interface ChatAnswer {
   content: string;
+  /** The answer reached its length limit, so its end is missing. */
+  truncated?: boolean;
   model: string;
   promptTokens: number | null;
   completionTokens: number | null;
 }
 
+/** For a use whose answers are longer, or more or less free, than a chat's. */
+export interface AnswerOptions {
+  maxOutputTokens?: number;
+  temperature?: number;
+  timeoutMs?: number;
+}
+
 export interface AssistantModel {
-  answer(system: string, turns: ChatTurn[]): Promise<ChatAnswer>;
+  answer(system: string, turns: ChatTurn[], options?: AnswerOptions): Promise<ChatAnswer>;
 }
 
 export const ASSISTANT_NOT_CONFIGURED = "ASSISTANT_NOT_CONFIGURED";
@@ -57,15 +66,18 @@ export class OpenAIAssistantModel implements AssistantModel {
     return this.client;
   }
 
-  async answer(system: string, turns: ChatTurn[]): Promise<ChatAnswer> {
+  async answer(system: string, turns: ChatTurn[], options: AnswerOptions = {}): Promise<ChatAnswer> {
     const client = this.openai();
     try {
-      const completion = await client.chat.completions.create({
-        model: env.OPENAI_MODEL,
-        messages: [{ role: "system", content: system }, ...turns],
-        max_tokens: env.ASSISTANT_MAX_OUTPUT_TOKENS,
-        temperature: 0.4,
-      });
+      const completion = await client.chat.completions.create(
+        {
+          model: env.OPENAI_MODEL,
+          messages: [{ role: "system", content: system }, ...turns],
+          max_tokens: options.maxOutputTokens ?? env.ASSISTANT_MAX_OUTPUT_TOKENS,
+          temperature: options.temperature ?? 0.4,
+        },
+        { timeout: options.timeoutMs ?? env.OPENAI_TIMEOUT_MS }
+      );
       const choice = completion.choices[0];
       const content = choice?.message?.content?.trim();
       if (!content) {
@@ -77,6 +89,7 @@ export class OpenAIAssistantModel implements AssistantModel {
       const truncated = choice?.finish_reason === "length";
       return {
         content: truncated ? `${content}\n\n_(The answer was cut short. Ask me to continue.)_` : content,
+        truncated,
         model: completion.model || env.OPENAI_MODEL,
         promptTokens: completion.usage?.prompt_tokens ?? null,
         completionTokens: completion.usage?.completion_tokens ?? null,

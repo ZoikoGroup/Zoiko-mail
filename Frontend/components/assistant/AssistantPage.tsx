@@ -50,6 +50,8 @@ import {
   type AssistantMessage,
 } from "@/lib/assistant-api";
 import { newIdempotencyKey } from "@/lib/api-client";
+import { emailFromAnswer, type StartingEmail } from "@/lib/answer-email";
+import { ComposeModal } from "@/components/mail/ComposeModal";
 import { FilePreview, type PreviewItem } from "@/components/mail/AttachmentPreview";
 import {
   ComposerFileChips,
@@ -114,6 +116,10 @@ export function AssistantPage() {
   const [preview, setPreview] = useState<{ items: PreviewItem[]; index: number } | null>(null);
   const [dragging, setDragging] = useState(false);
   const [emailPreview, setEmailPreview] = useState<{ subject: string; text: string } | null>(null);
+  // The answer being made into an email. Each one is a new message, so no
+  // draft that exists already is ever written over.
+  const [composing, setComposing] = useState<StartingEmail | null>(null);
+  const composeButton = useRef<HTMLElement | null>(null);
   // One attach per email per visit, with one key, so a reload or a re-render
   // brings back the same attachment instead of adding a second.
   const emailKeys = useRef(new Map<string, string>());
@@ -413,6 +419,11 @@ export function AssistantPage() {
                       message={m}
                       myName={me?.displayName ?? me?.email ?? "You"}
                       onCopied={() => setNotice("Answer copied.")}
+                      onCompose={(button) => {
+                        composeButton.current = button;
+                        setNotice(null);
+                        setComposing(emailFromAnswer(m.content));
+                      }}
                       onOpenImage={(a) => {
                         const images = m.attachments.filter((x) => x.kind === "IMAGE");
                         setPreview({ items: images.map(sentImagePreviewItem), index: Math.max(0, images.findIndex((x) => x.id === a.id)) });
@@ -622,6 +633,18 @@ export function AssistantPage() {
         </section>
       </div>
 
+      {/* Over the chat, which is still there when the email is sent or closed. */}
+      <ComposeModal
+        open={composing !== null}
+        mode="new"
+        source={null}
+        startWith={composing}
+        onDone={(action) => setNotice(action === "send" ? "Email sent." : action === "schedule" ? "Email scheduled." : "Email saved to Drafts.")}
+        onClose={() => {
+          setComposing(null);
+          composeButton.current?.focus();
+        }}
+      />
       {preview && <FilePreview items={preview.items} startIndex={preview.index} onClose={() => setPreview(null)} />}
       {emailPreview && (
         <Modal open onClose={() => setEmailPreview(null)} title={`What Alet will read: ${emailPreview.subject}`} size="lg">
@@ -677,11 +700,14 @@ function MessageRow({
   message,
   myName,
   onCopied,
+  onCompose,
   onOpenImage,
 }: {
   message: AssistantMessage;
   myName: string;
   onCopied: () => void;
+  /** Opens this answer as an email; the button pressed gets the focus back afterwards. */
+  onCompose?: (button: HTMLElement) => void;
   onOpenImage: (a: AssistantAttachment) => void;
 }) {
   const [copied, setCopied] = useState(false);
@@ -709,7 +735,18 @@ function MessageRow({
         <div className="rounded-2xl rounded-tl-sm border border-[var(--border)] bg-[var(--surface)] px-4 py-3">
           <AssistantMarkdown text={message.content} />
         </div>
-        <div className="mt-1 flex items-center gap-2 text-[11px] text-[var(--ink3)]">
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-[11px] text-[var(--ink3)]">
+          {onCompose && (
+            <button
+              type="button"
+              onClick={(e) => onCompose(e.currentTarget)}
+              aria-haspopup="dialog"
+              title="Open this answer as a new email, ready to edit and send"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[color:color-mix(in_srgb,var(--accent)_45%,transparent)] bg-[var(--accent-soft)] px-3 text-xs font-semibold text-[var(--accent-ink)] transition hover:border-[var(--accent)]"
+            >
+              <Mail className="h-3.5 w-3.5" aria-hidden /> Compose Email
+            </button>
+          )}
           <span>Alet · {when(message.createdAt)}</span>
           <button
             type="button"

@@ -654,7 +654,10 @@ async function releaseActiveWorkspace(
   });
 }
 
-async function issueSession(
+// Exported so the SSO exchange (service integration) can mint a session for a
+// mailbox owner it has already authorized, exactly as login does. The function
+// is unchanged; only its visibility is.
+export async function issueSession(
   membership: MembershipWithRelations,
   workspace: WorkspaceScope,
   tx: Prisma.TransactionClient | typeof prisma = prisma,
