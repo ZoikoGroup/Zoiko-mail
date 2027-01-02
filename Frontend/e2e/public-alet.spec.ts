@@ -2,7 +2,7 @@ import { openWebmail } from "./webmail-harness";
 import { createServer, type Server } from "node:http";
 import { readFileSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Page, type Route } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 
 /**
  * The public chatbot in a browser: what a visitor sees, with the API mocked so
@@ -71,7 +71,7 @@ async function mock(page: Page, over: Record<string, Answer> = {}): Promise<Seen
     if (path.startsWith("/help/articles/")) return ok(route, ARTICLE);
     if (path === "/plans") return ok(route, { revision: "none", plans: [] });
     if (path === "/claims")
-      return ok(route, { topics: [{ id: "assurance", label: "Certifications and reports", status: "UNVERIFIED", claims: [] }] });
+      return ok(route, { topics: ["assurance:Certifications and reports", "privacy:Privacy"].map((x) => ({ id: x.split(":")[0], label: x.split(":")[1], status: "UNVERIFIED", claims: [] })) });
     if (path === "/capabilities")
       return ok(route, {
         routes: [
@@ -138,27 +138,77 @@ test("reaches a guide with the keyboard alone, and Back restores the results and
 });
 
 for (const width of [1366, 390]) {
-  test(`is nowhere in the signed-in mail app, which has its own Alet (${width}px)`, async ({ page }) => {
+  test(`is in the signed-in app too, without the account's token, and covers no button (${width}px)`, async ({ page }) => {
     await openWebmail(page);
     await page.setViewportSize({ width, height: 768 });
     const seen = await mock(page);
-    for (const path of ["/mail", "/mail/calendar", "/mail/tasks", "/mail/contacts", "/mail/work-graph", "/mail/storage", "/mail/help", "/mail/alet"]) {
+    for (const path of ["/mail", "/mail/calendar", "/mail/tasks", "/mail/contacts", "/mail/storage", "/mail/help"]) {
       await page.goto(path);
-      // Signed in, and the app itself is on screen. The stand-in server only
-      // knows the inbox. The chat is mounted outside the page, so its absence
-      // is a fair check on the others too.
-      if (path === "/mail") await expect(page.getByText("Project update").first()).toBeVisible({ timeout: 30_000 });
-      await page.waitForTimeout(1500);
+      await expect(launcher(page), path).toBeVisible({ timeout: 30_000 });
       expect(new URL(page.url()).pathname).toBe(path);
-      await expect(page.locator("[data-public-alet]"), path).toHaveCount(0);
-      await expect(page.locator("[data-alet-fallback]"), path).toHaveCount(0);
     }
-    expect(seen).toHaveLength(0);
-    // The same person still has it on the website.
-    await page.goto("/help");
-    await expect(launcher(page)).toBeVisible();
+    await page.goto("/mail");
+    await expect(page.getByText("Project update").first()).toBeVisible({ timeout: 30_000 });
+    // Clear of the row of tabs and the round Compose button on a phone.
+    const box = (await launcher(page).boundingBox())!;
+    const compose = page.getByRole("button", { name: /^Compose/ }).or(page.getByRole("link", { name: /^Compose/ }));
+    for (const button of await compose.all()) {
+      const b = await button.boundingBox();
+      if (b) expect(b.x + b.width <= box.x || b.x >= box.x + box.width || b.y + b.height <= box.y || b.y >= box.y + box.height).toBe(true);
+    }
+    await launcher(page).click();
+    await expect(page.getByText("Public chat • No inbox access")).toBeVisible();
+    // The app's own top bar stays in reach beside it.
+    if (width > 1023) expect((await page.getByRole("complementary", { name: /Alet/ }).last().boundingBox())!.y).toBeGreaterThan(60);
+    // It follows the app's own theme until another one is chosen in the chat,
+    // which is still there after a reload and changes nothing in the app.
+    const surface = () => page.locator("[data-public-alet]").evaluate((el) => getComputedStyle(el).getPropertyValue("--alet-surface").trim());
+    const light = await surface();
+    await page.evaluate(() => document.documentElement.classList.add("dark"));
+    await expect(page.getByRole("button", { name: "Use light theme" })).toBeVisible();
+    expect(await surface()).not.toBe(light);
+    await page.evaluate(() => document.documentElement.classList.remove("dark"));
+    await page.getByRole("button", { name: "Use dark theme" }).click();
+    expect(await surface()).not.toBe(light);
+    expect(await page.evaluate(() => document.documentElement.classList.contains("dark"))).toBe(false);
+    await page.reload();
+    await launcher(page).click();
+    await page.getByRole("button", { name: "Use light theme" }).click();
+    expect(await surface()).toBe(light);
+    const found = await new AxeBuilder({ page }).include("[data-public-alet]").analyze();
+    expect(found.violations.map((v) => `${v.id}: ${v.nodes[0]?.html}`)).toEqual([]);
+    expect(seen.length).toBeGreaterThan(0);
+    for (const request of seen) expect(request.headers.authorization).toBeUndefined();
+
+    // In the corner, but clear of Create task under a message, and of Send in
+    // the workspace's own Alet AI, which is a chat of its own.
+    const clear = async (button: Locator) => {
+      await expect(button).toBeVisible({ timeout: 30_000 });
+      await expect(launcher(page)).toBeVisible({ timeout: 30_000 });
+      const a = (await launcher(page).boundingBox())!;
+      const b = (await button.boundingBox())!;
+      expect(b.x + b.width <= a.x || b.x >= a.x + a.width || b.y + b.height <= a.y || b.y >= a.y + a.height).toBe(true);
+      // 16 to 24 pixels from the edge, as designed.
+      if (width > 1023) expect(768 - a.y - a.height).toBe(16);
+    };
+    await page.goto("/mail");
+    await page.getByText("Project update").first().click();
+    await clear(page.getByRole("button", { name: "Create task" }));
+    await clear(page.getByRole("button", { name: "Forward", exact: true }));
+    await page.route("**/api/v1/assistant/conversations", (route) => route.fulfill({ json: { success: true, data: [] } }));
+    await page.goto("/mail/alet");
+    await clear(page.getByRole("button", { name: "Send", exact: true }));
   });
 }
+
+test("in the signed-in app, a chat that cannot start leaves nothing in its place", async ({ page }) => {
+  await openWebmail(page);
+  await mock(page, { "/config": (r) => r.abort() });
+  await page.goto("/mail");
+  await expect(page.getByText("Project update").first()).toBeVisible({ timeout: 30_000 });
+  await page.waitForTimeout(1000);
+  await expect(page.locator("[data-public-alet], [data-alet-fallback]")).toHaveCount(0);
+});
 
 test("sends no sign-in token, and never a secret", async ({ page }) => {
   const seen = await mock(page);
@@ -223,7 +273,7 @@ test("a guide withdrawn while the chat is open is not shown again", async ({ pag
   await page.getByRole("button", { name: "Back" }).click();
   gone = true;
   await page.getByRole("button", { name: /Connect mailbox 1/ }).click();
-  await expect(page.getByRole("heading", { name: "This guide is no longer available" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "This reference is no longer available" })).toBeVisible();
   await expect(page.getByText("Your mailbox stays")).toHaveCount(0);
 });
 
@@ -232,6 +282,10 @@ test("claims nothing it has no source for", async ({ page }) => {
   await openChat(page);
   await page.getByRole("button", { name: /Security and privacy/ }).click();
   await expect(page.locator('[data-claim-topic="assurance"]')).toContainText("I can’t confirm this from approved public sources.");
+  // One topic at a time, as designed.
+  await page.getByRole("button", { name: "Privacy", exact: true }).first().click();
+  await expect(page.locator("[data-claim-topic]")).toHaveCount(1);
+  await expect(page.locator('[data-claim-topic="privacy"]')).toBeVisible();
   await page.getByRole("button", { name: "Back" }).click();
   await page.getByRole("button", { name: /Compare plans/ }).click();
   await expect(page.getByText("I can’t verify any published plans or prices yet")).toBeVisible();
@@ -335,14 +389,35 @@ for (const width of [1366, 390, 320]) {
   });
 }
 
-test("somebody signed in gets their dashboard at /, without the chat", async ({ page }) => {
+test("somebody signed in gets their dashboard at /, with one chat", async ({ page }) => {
   await openWebmail(page);
-  const seen = await mock(page);
+  await mock(page);
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 1, name: /Welcome back/ })).toBeVisible({ timeout: 30_000 });
-  await page.waitForTimeout(700);
-  await expect(page.locator("[data-public-alet]")).toHaveCount(0);
-  expect(seen).toHaveLength(0);
+  await expect(launcher(page)).toHaveCount(1);
+});
+
+test("each person signed in has a history of their own, apart from the public one", async ({ page }) => {
+  const chat = (title: string) => JSON.stringify({ shape: 1, chats: [{ uid: title, title, at: Date.now(), turns: [{ question: title, at: Date.now(), answer: { type: "UNVERIFIED", guides: [] } }] }] });
+  const token = (sub: string) => `x.${Buffer.from(JSON.stringify({ sub })).toString("base64url")}.x`;
+  await openWebmail(page);
+  await mock(page);
+  await page.addInitScript(([ann, bob, open]) => {
+    localStorage.setItem("zoiko-alet-history:ann", ann!);
+    localStorage.setItem("zoiko-alet-history:bob", bob!);
+    localStorage.setItem("zoiko-alet-history", open!);
+    localStorage.setItem("zoiko.access_token", sessionStorage.getItem("as")!);
+  }, [chat("Asked by Ann"), chat("Asked by Bob"), chat("Asked in public")]);
+  for (const [who, title] of [["ann", "Asked by Ann"], ["bob", "Asked by Bob"]] as const) {
+    await page.evaluate((t) => sessionStorage.setItem("as", t), token(who));
+    await page.goto("/mail");
+    await launcher(page).click();
+    await expect(page.locator("[data-chats] button")).toHaveCount(1);
+    await expect(page.locator("[data-chats]")).toContainText(title);
+  }
+  await page.goto("/help");
+  await launcher(page).click();
+  await expect(page.locator("[data-chats]")).toContainText("Asked in public");
 });
 
 for (const path of ["/login", "/login/admin"]) {
@@ -459,6 +534,7 @@ for (const width of [1280, 320]) {
       [/Contact the team/, "Contact the team"],
       ["Privacy", "Your privacy in this chat"],
       ["Display & language", "Display preferences"],
+      ["Menu", "Menu"],
     ] as const) {
       await button(open).click();
       await expect(page.getByRole("heading", { name: shown, exact: true })).toBeVisible();
@@ -535,6 +611,12 @@ test("is absent when switched off, when it cannot load, and inside the product",
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   await expect(launcher(page)).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Help and contact" })).toHaveAttribute("href", "/help");
+
+  // Nobody has to reload the page: the icon comes back when the API does.
+  await page.unroute("**/api/v1/public/alet/**");
+  await mock(page);
+  await expect(launcher(page)).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole("link", { name: "Help and contact" })).toHaveCount(0);
 
   await page.unroute("**/api/v1/public/alet/**");
   const seen = await mock(page);
@@ -697,6 +779,8 @@ test.describe("on another website", () => {
     expect((await element.boundingBox())!.width).toBe(80);
     await start.click();
     await expect.poll(async () => (await element.boundingBox())!.width).toBeGreaterThanOrEqual(360);
+    // Speaking a question works inside the website too, for this frame only.
+    expect(await element.getAttribute("allow")).toMatch(/^microphone http/);
     await expect(frame.getByRole("heading", { name: /I’m Alet/ })).toBeFocused();
     await expect(frame.getByRole("complementary")).toBeVisible();
     await frame.getByRole("button", { name: /Contact the team/ }).click();
@@ -720,11 +804,54 @@ test.describe("on another website", () => {
     await expect.poll(() => page.locator("main").evaluate((el) => (el as HTMLElement).inert)).toBe(false);
   });
 
-  test("leaves a contact link when the chat is unavailable", async ({ page }) => {
-    await mock(page, { "/config": (route) => route.abort() });
+  test("leaves a contact link while the chat cannot start, and shows the icon as soon as it can", async ({ page }) => {
+    let down = true;
+    await mock(page, { "/config": (route) => (down ? fail(route, 429, "X") : ok(route, CONFIG)) });
     await page.goto(`http://localhost:${PORT}/`);
-    await expect(page.getByRole("link", { name: "Contact Zoiko Mail" })).toHaveAttribute("href", "mailto:support@zoikomail.com");
+    const contact = page.getByRole("link", { name: "Contact Zoiko Mail" });
+    await expect(contact).toHaveAttribute("href", "mailto:support@zoikomail.com");
+    const icon = page.frameLocator("iframe").getByRole("button", { name: "Open Alet assistant" });
+    await expect(icon).toHaveCount(0);
+    down = false;
+    await expect(icon).toBeVisible({ timeout: 15_000 });
+    await expect(contact).toHaveCount(0);
+  });
+
+  test("tries again when the app's own address was out of reach", async ({ page }) => {
+    test.setTimeout(60_000);
+    await mock(page);
+    let down = true;
+    await page.route("**/alet/embed", (route) => (down ? route.abort() : route.continue()));
+    await page.goto(`http://localhost:${PORT}/`);
+    await expect(page.getByRole("link", { name: "Contact Zoiko Mail" })).toBeVisible({ timeout: 20_000 });
+    // The mocked API does not reach a frame that began as an error page, so
+    // this only shows that the page is asked for again, and arrives.
+    const arrives = page.waitForResponse((r) => r.url().endsWith("/alet/embed") && r.ok(), { timeout: 30_000 });
+    down = false;
+    await arrives;
+  });
+
+  test("goes away when staff have switched the chat off", async ({ page }) => {
+    await mock(page, { "/config": (route) => ok(route, { ...CONFIG, enabled: false }) });
+    await page.goto(`http://localhost:${PORT}/`);
+    await expect(page.getByRole("link", { name: "Contact Zoiko Mail" })).toBeVisible();
     await expect(page.locator("iframe")).toHaveCount(0);
+  });
+
+  test("still appears when the app was slow to start, in place of the contact link", async ({ page }) => {
+    await mock(page);
+    let start!: () => void;
+    const slow = new Promise<void>((resolve) => (start = resolve));
+    await page.route("**/alet/embed", async (route) => {
+      await slow;
+      await route.continue();
+    });
+    await page.goto(`http://localhost:${PORT}/`, { waitUntil: "commit" });
+    const contact = page.getByRole("link", { name: "Contact Zoiko Mail" });
+    await expect(contact).toBeVisible({ timeout: 20_000 });
+    start();
+    await expect(page.frameLocator("iframe").getByRole("button", { name: "Open Alet assistant" })).toBeVisible();
+    await expect(contact).toHaveCount(0);
   });
 
   test("gives the page back when the chat is stopped while it fills a phone", async ({ page }) => {

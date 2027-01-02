@@ -335,6 +335,14 @@ export const envSchema = z.object({
   /** An official status page, once there is one. */
   PUBLIC_ALET_STATUS_URL: z.preprocess(blankAsUndefined, z.string().url().startsWith("https://").optional()),
   /** Unset, the chatbot says prices are not published yet. */
+  /** Daily totals of which parts of the chat are used. Left out: on for development, off in production until Privacy approves. */
+  PUBLIC_ALET_USAGE_COUNTS: z.preprocess(blankAsUndefined, z.enum(["true", "false"]).transform((v) => v === "true").optional()),
+  /** The day the privacy notice in PUBLIC_ALET_NOTICE_VERSION took effect, such as 2027-01-31. */
+  PUBLIC_ALET_NOTICE_DATE: z.preprocess(blankAsUndefined, z.string().date().optional()),
+  /** Official pages the chat may link to. Each is left out until it is set. */
+  PUBLIC_ALET_PRODUCT_URL: z.preprocess(blankAsUndefined, z.string().url().startsWith("https://").optional()),
+  PUBLIC_ALET_CONTACT_URL: z.preprocess(blankAsUndefined, z.string().url().startsWith("https://").optional()),
+  PUBLIC_ALET_ABUSE_URL: z.preprocess(blankAsUndefined, z.string().url().startsWith("https://").optional()),
   PUBLIC_ALET_PRICING_URL: z.preprocess(blankAsUndefined, z.string().url().startsWith("https://").optional()),
   /**
    * How long a guest session lasts. No default: the period is a privacy
@@ -344,6 +352,8 @@ export const envSchema = z.object({
   PUBLIC_ALET_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60_000),
   PUBLIC_ALET_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(120),
   PUBLIC_ALET_SEARCH_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(20),
+  /** Sentences read aloud. A long guide has about thirty. */
+  PUBLIC_ALET_SPEECH_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(60),
   PUBLIC_ALET_SUBMIT_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(10),
   /** Forms that are on, once each has a team to answer it: support, security, sales, privacy. */
   PUBLIC_ALET_FORMS: z
@@ -367,8 +377,16 @@ export const envSchema = z.object({
   GROQ_MODEL: z.preprocess(blankAsUndefined, z.string().trim().default("openai/gpt-oss-120b")),
   /** Tried in this order while GROQ_MODEL is over its limit: Groq counts each model by itself. */
   GROQ_SPARE_MODEL: z.preprocess(blankAsUndefined, z.string().trim().default("qwen/qwen3.8-27b,openai/gpt-oss-20b")),
-  /** Lets the chat inside the mail app write emails and answer everyday questions. */
-  PUBLIC_ALET_WRITING_HELP: boolFlag("true"),
+  /**
+   * Replies written from the AI's own knowledge, without a published source.
+   * No page uses this, and it is never available in production.
+   */
+  PUBLIC_ALET_WRITING_HELP: boolFlag("false"),
+  /**
+   * Speaking a question and hearing the answer. Left out, it is on for
+   * development and off in production, until its privacy wording is approved.
+   */
+  PUBLIC_ALET_VOICE_ENABLED: z.preprocess(blankAsUndefined, z.enum(["true", "false"]).transform((v) => v === "true").optional()),
   /** Most questions sent to the AI in a day, for every visitor together. */
   PUBLIC_ALET_AI_DAILY_LIMIT: z.coerce.number().int().min(0).default(500),
   PUBLIC_ALET_AI_SESSION_LIMIT: z.coerce.number().int().min(1).default(20),

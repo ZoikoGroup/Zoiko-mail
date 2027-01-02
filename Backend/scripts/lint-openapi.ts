@@ -6,7 +6,7 @@
  *
  *   errors   structural problems that make the contract wrong or unusable
  *   warnings §22 requirements the existing document does not yet meet
- *            (operationId, examples, 3.1). Promote with --strict once cleared.
+ *            (operationId, examples). Promote with --strict once cleared.
  *
  * Run: npm run lint:openapi        (errors fail the build)
  *      npm run lint:openapi -- --strict   (warnings fail too)
@@ -39,8 +39,9 @@ function main(): void {
 
   // ── Document level ──────────────────────────────────────────────────
   if (!doc.openapi) errors.push("missing `openapi` version field");
-  else if (!/^3\.(0|1)\./.test(doc.openapi)) errors.push(`unsupported openapi version ${doc.openapi}`);
-  else if (!doc.openapi.startsWith("3.1")) warnings.push(`§22 expects OpenAPI 3.1; document declares ${doc.openapi}`);
+  else if (!doc.openapi.startsWith("3.1.")) errors.push(`§22 expects OpenAPI 3.1; document declares ${doc.openapi}`);
+  // 3.1 dropped this and ignores it, so a value that may be null would read as one that may not.
+  if (/"nullable":/.test(JSON.stringify(doc))) errors.push('`nullable` is not part of OpenAPI 3.1; use type: ["string", "null"]');
 
   if (!doc.info?.title) errors.push("missing `info.title`");
   if (!doc.info?.version) errors.push("missing `info.version`");

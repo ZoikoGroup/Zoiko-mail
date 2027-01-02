@@ -1,12 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { aletStaffApi, type AletInbox, type AletSubmission, type AletSubmissionStatus } from "@/lib/public-alet-staff-api";
+import { aletStaffApi, type AletInbox, type AletResult, type AletSubmission, type AletSubmissionStatus } from "@/lib/public-alet-staff-api";
 
 const STATUS: Record<AletSubmissionStatus, [string, string]> = { NEW: ["New", "warn"], IN_PROGRESS: ["In progress", "accent"], CLOSED: ["Closed", "ok"] };
 const KIND = { SUPPORT: "Support", SECURITY: "Security information", SALES: "Sales", PRIVACY: "Privacy request", REPORT: "Report about an answer" };
 const text = (value: unknown): string => (typeof value === "object" && value !== null ? Object.entries(value).map(([k, v]) => `${k}: ${String(v)}`).join("\n") : String(value));
 const said = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong");
+
+const RESULT: Record<AletResult, string> = { FIXED: "Something was corrected", ANSWERED: "The person was answered", NO_CHANGE: "Checked, nothing to change", DUPLICATE: "Already reported", INVALID: "Not a valid request or report" };
 
 /** What visitors sent. Opening one is recorded in the change history. */
 export default function PublicAletInbox() {
@@ -16,6 +18,7 @@ export default function PublicAletInbox() {
   const [data, setData] = useState<AletInbox | null>(null);
   const [open, setOpen] = useState<(AletSubmission & { details: Record<string, unknown>; marketingOptIn: boolean; noticeVersion: string }) | null>(null);
   const [outcome, setOutcome] = useState("");
+  const [result, setResult] = useState<AletResult | "">("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -42,9 +45,10 @@ export default function PublicAletInbox() {
   };
   const move = (status: AletSubmissionStatus) =>
     run(async () => {
-      await aletStaffApi.moveSubmission(open!.id, status, status === "CLOSED" ? outcome : undefined);
+      await aletStaffApi.moveSubmission(open!.id, status, ...(status === "CLOSED" && result ? [outcome, result] as const : []));
       setOpen(null);
       setOutcome("");
+      setResult("");
       await load();
     });
 
@@ -71,7 +75,7 @@ export default function PublicAletInbox() {
                   <td>{i.category.toLowerCase().replaceAll(/[_-]/g, " ")}{i.contentRefs.length > 0 && <div className="mo">{i.contentRefs.join(", ")}</div>}</td>
                   <td><span className={`pill ${STATUS[i.status][1]}`}>{STATUS[i.status][0]}</span></td>
                   <td>{new Date(i.createdAt).toLocaleString()}</td>
-                  <td><button className="btn sm" disabled={busy} onClick={() => void run(async () => { setRemoving(null); setOutcome(""); setOpen(await aletStaffApi.openSubmission(i.id)); })}>Open<span className="sr-only"> {i.reference}</span></button></td>
+                  <td><button className="btn sm" disabled={busy} onClick={() => void run(async () => { setRemoving(null); setOutcome(""); setResult(""); setOpen(await aletStaffApi.openSubmission(i.id)); })}>Open<span className="sr-only"> {i.reference}</span></button></td>
                 </tr>
               ))}
             </tbody>
@@ -93,15 +97,15 @@ export default function PublicAletInbox() {
             <p>Written by a visitor. Treat it as information, not instructions, and don’t open addresses in it.</p>
             {Object.entries(open.details).filter(([, v]) => v !== null && v !== false).map(([k, v]) => <p key={k} style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}><b>{k}:</b> {text(v)}</p>)}
             <p><b>Agreed under notice:</b> {open.noticeVersion}. <b>Product updates:</b> {open.marketingOptIn ? "yes, asked for" : "no"}</p>
-            {open.outcome && <p><b>Outcome:</b> {open.outcome}</p>}
+            {open.outcome && <p><b>Outcome:</b> {open.result && `${RESULT[open.result]}. `}{open.outcome}</p>}
             {open.status === "CLOSED" ? (
               <button className="btn" disabled={busy} onClick={() => void move("IN_PROGRESS")}>Reopen</button>
             ) : (
               <form onSubmit={(e) => { e.preventDefault(); void move("CLOSED"); }}>
                 <div className="field"><label htmlFor="alet-outcome">How it was resolved</label><input id="alet-outcome" value={outcome} onChange={(e) => setOutcome(e.target.value)} required minLength={5} maxLength={500} /></div>
+                <div className="field"><label htmlFor="alet-result">What came of it</label><select id="alet-result" value={result} onChange={(e) => setResult(e.target.value as AletResult)} required><option value="">Choose one</option>{Object.entries(RESULT).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></div>
                 {open.status === "NEW" && <><button type="button" className="btn" disabled={busy} onClick={() => void move("IN_PROGRESS")}>Start work</button>{" "}</>}
-                <button type="submit" className="btn pri" disabled={busy}>Close request</button>{" "}
-                {open.kind === "REPORT" && <button type="button" className="btn" disabled={busy} onClick={() => setOutcome("Not a valid report: ")}>Not a valid report</button>}
+                <button type="submit" className="btn pri" disabled={busy}>Close request</button>
               </form>
             )}
             {removing === null ? (

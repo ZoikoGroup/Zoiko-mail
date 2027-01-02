@@ -199,6 +199,23 @@ export default function PublicAletPage() {
         </div>
       </div>
 
+      <div className="card" data-testid="alet-usage">
+        <div className="hd"><h2>Use in the last 30 days</h2></div>
+        <div className="bd pad">
+          {data.usage.on ? "Totals only. Nothing about any visitor is kept." : "Counting is off until Privacy approves it (PUBLIC_ALET_USAGE_COUNTS)."}
+        </div>
+        {data.usage.totals.some((u) => u.total > 0) && (
+          <div className="tblwrap">
+            <table>
+              <thead><tr><th>What happened</th><th>Times</th></tr></thead>
+              <tbody>
+                {data.usage.totals.filter((u) => u.total > 0).map((u) => <tr key={u.event}><td>{inWords(u.event)}</td><td>{u.total}</td></tr>)}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
       <div className="card" data-testid="alet-links">
         <div className="hd"><h2>Links visitors can be given</h2></div>
         <div className="tblwrap">

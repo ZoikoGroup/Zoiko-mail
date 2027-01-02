@@ -41,10 +41,18 @@ export interface AletConfig {
   aiAnswers: boolean;
   /** Whether the chat inside the mail app also writes emails. */
   writingHelp?: boolean;
+  /** Whether questions can be spoken and answers read aloud. */
+  voice?: boolean;
+  /** Whether the server has a clear voice of its own to read answers with. */
+  clearVoice?: boolean;
   feedback: boolean;
   reportReasons: Array<{ id: string; label: string }>;
   reportVersion: string | null;
   noticeVersion: string | null;
+  /** The day that notice took effect. */
+  noticeDate?: string | null;
+  /** Whether daily totals of use are kept. */
+  counts?: boolean;
   /** Help topics, for narrowing results. */
   topics: Array<{ id: string; label: string }>;
   /** Screens staff have not stopped. */
@@ -53,7 +61,7 @@ export interface AletConfig {
   forms: RequestFormInfo[];
   defaultLocale: string;
   locales: Array<{ tag: string; label: string; direction: string }>;
-  links: Record<"signIn" | "support" | "sales" | "pricing" | "help" | "privacy" | "accessibility" | "privacyContact" | "terms" | "statusPage", AletLink | null>;
+  links: Record<"signIn" | "support" | "sales" | "pricing" | "help" | "privacy" | "accessibility" | "privacyContact" | "terms" | "statusPage", AletLink | null> & Partial<Record<"product" | "contactPage" | "abuse", AletLink | null>>;
 }
 export interface Topic {
   id: string;
@@ -82,6 +90,8 @@ export interface Article {
   standing?: "CONFIRMED" | "RESTRICTED" | "NOT_APPLICABLE";
   /** The feature this describes is off in this service. */
   setupOff?: boolean;
+  /** No published record confirms this for any provider yet. */
+  notConfirmed?: boolean;
   /** A published incident may be the reason for this problem. */
   incident?: boolean;
   links: AletLink[];
@@ -127,16 +137,20 @@ export interface Excerpt {
   question: string;
   answer: string;
 }
-export type AnswerRoute = "security" | "plans" | "status" | "contact" | "privacy" | "account" | "trust" | "moving" | "start";
+export type AnswerRoute = "security" | "plans" | "status" | "contact" | "privacy" | "account" | "trust" | "moving" | "start" | "sales";
 export type Answer =
   | { type: "ROUTE"; route: AnswerRoute }
-  | { type: "CLARIFY" | "UNVERIFIED"; guides: GuideSummary[]; incident?: boolean; /** The first guide does answer it. */ near?: boolean }
+  | { type: "CLARIFY" | "UNVERIFIED"; guides: GuideSummary[]; incident?: boolean; /** The first guide does answer it. */ near?: boolean; /** Not about Zoiko Mail at all. */ outside?: boolean; /** It asked for the words of an email. */ writing?: boolean }
   /** Written for the reader inside the mail app, not taken from the guides. */
   | { type: "HELP"; text: string }
   | {
       type: "ANSWER";
+      /** The screen for the other half of a message that asked two things. */
+      also?: AnswerRoute;
+      /** The open guide does not say, so these are other guides. */
+      beyond?: boolean;
       sentences: Array<{ text: string; source: number; /** Background, not about Zoiko Mail. */ general?: boolean; /** Which numbered step of its guide. */ step?: number | null }>;
-      sources: Array<GuideSummary & { number: number; kind: "GUIDE" | "CLAIM"; appliesTo?: string | null; setupOff?: boolean; publishedAt: string | null; reviewedAt: string | null }>;
+      sources: Array<GuideSummary & { number: number; kind: "GUIDE" | "CLAIM"; appliesTo?: string | null; setupOff?: boolean; notConfirmed?: boolean; publishedAt: string | null; reviewedAt: string | null }>;
       incident?: boolean;
       ref: string;
     };
@@ -179,11 +193,12 @@ export interface Plan {
   features: Array<{ name: string; state: "INCLUDED" | "CONDITIONAL" | "EXCLUDED" | "UNAVAILABLE"; note: string | null }>;
 }
 export type ComponentState = "OPERATIONAL" | "DEGRADED" | "PARTIAL_OUTAGE" | "MAJOR_OUTAGE" | "MAINTENANCE" | "UNKNOWN";
-export type NoticeState = "INVESTIGATING" | "IDENTIFIED" | "MONITORING" | "RESOLVED" | "PLANNED" | "IN_PROGRESS" | "COMPLETED" | "CANCELLED";
+export type NoticeState = "INVESTIGATING" | "IDENTIFIED" | "MONITORING" | "RESOLVED" | "PLANNED" | "IN_PROGRESS" | "COMPLETED" | "CANCELLED" | "CURRENT" | "ENDED";
 export interface Notice {
   key: string;
-  type: "incident" | "maintenance";
+  type: "incident" | "maintenance" | "information";
   title: string;
+  summary?: string;
   state: NoticeState;
   finished: boolean;
   overdue?: boolean;
@@ -193,11 +208,15 @@ export interface Notice {
   startsAt: string;
   endsAt: string | null;
   estimatedAt: string | null;
+  /** When the team has said it will write again. */
+  nextUpdateAt?: string | null;
   validUntil?: string | null;
   updates: Array<{ version: number; state: NoticeState; text: string; publishedAt: string }>;
 }
 export interface ServiceStatus {
   verified: boolean;
+  /** Example records on a test system, not the real service. */
+  sample?: boolean;
   /** There was a confirmation, and it has run out. */
   stale?: boolean;
   confirmedAt: string | null;
@@ -221,6 +240,8 @@ export interface SearchPage {
   incident?: boolean;
   route?: AnswerRoute | null;
 }
+
+export type AnswerOutcome = { state: "RUNNING" | "NOT_RECEIVED" } | { state: "DONE"; answer: Answer };
 
 /** Made here and sent again with every retry, so nothing is done twice. */
 export function newKey(): string {
@@ -259,6 +280,8 @@ async function call<T>(
   }, wait);
   const stop = () => timeout.abort();
   signal?.addEventListener("abort", stop);
+  // Known to be offline before it was sent, so it cannot have arrived.
+  const offline = navigator.onLine === false;
   try {
     let res: Response;
     try {
@@ -277,7 +300,7 @@ async function call<T>(
       });
     } catch {
       // The browser's own flag is only a hint about which words to use.
-      throw new AletError(navigator.onLine === false ? "OFFLINE" : wait > TIMEOUT_MS ? (slow ? "SLOW" : "LOST") : "OUTAGE");
+      throw new AletError(offline ? "OFFLINE" : wait > TIMEOUT_MS ? (slow ? "SLOW" : "LOST") : navigator.onLine === false ? "OFFLINE" : "OUTAGE");
     }
     const json = (await res.json().catch(() => null)) as
       | { data?: T; requestId?: string; error?: { details?: Array<{ path?: string }> & { reason?: string; retryAfterSeconds?: number; replacement?: { key: string; title: string } } } }
@@ -295,6 +318,40 @@ async function call<T>(
   }
 }
 
+let counting = false;
+/** Follows what the server says: nothing is counted until it is allowed. */
+export const setCounting = (on: boolean) => void (counting = on);
+/**
+ * Adds one to a daily total, such as "guide_open". Only the name is sent: no
+ * words, no session, no page, and nothing waits for it or minds if it fails.
+ */
+export function used(event: string): void {
+  if (!counting) return;
+  void fetch(`${BASE}/usage`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ event }),
+    credentials: "omit",
+    referrerPolicy: "no-referrer",
+    keepalive: true,
+  }).catch(() => undefined);
+}
+
+/** One sentence as sound. Left empty, the voice only gets ready. */
+export async function speech(text: string, signal?: AbortSignal): Promise<ArrayBuffer> {
+  const res = await fetch(`${BASE}/speech`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text }),
+    credentials: "omit",
+    referrerPolicy: "no-referrer",
+    cache: "no-store",
+    signal,
+  });
+  if (!res.ok) throw new AletError("OUTAGE");
+  return res.arrayBuffer();
+}
+
 export const aletApi = {
   config: (signal?: AbortSignal) => call<AletConfig>("/config", signal),
   startSession: (locale: string) => call<{ token: string; expiresAt: string }>("/sessions", undefined, { locale }),
@@ -309,18 +366,21 @@ export const aletApi = {
   article: (key: string, signal?: AbortSignal) => call<Article>(`/help/articles/${encodeURIComponent(key)}`, signal),
   claims: (signal?: AbortSignal) => call<{ topics: ClaimTopic[] }>("/claims", signal),
   problems: (signal?: AbortSignal) => call<ProblemList>("/problems", signal),
-  plans: (signal?: AbortSignal) => call<{ revision: string; plans: Plan[] }>("/plans", signal),
+  plans: (signal?: AbortSignal) => call<{ revision: string; validUntil?: string | null; plans: Plan[] }>("/plans", signal),
   status: (signal?: AbortSignal) => call<ServiceStatus>("/status", signal),
   moving: (signal?: AbortSignal) => call<Moving>("/moving", signal),
   answer: (session: string, key: string, question: string, guide?: { key: string; version: number }, earlier?: string, signal?: AbortSignal, helper?: { draft?: string }) =>
     call<Answer>("/answers", signal, { question, ...(helper ? { helper: true, ...helper } : {}), ...(guide ? { guide } : {}), ...(earlier ? { earlier } : {}) }, { session, key, timeout: 45_000 }),
+  /** What became of a question whose answer never arrived. */
+  answerOutcome: (session: string, key: string, signal?: AbortSignal) => call<AnswerOutcome>(`/answers/by-key/${key}`, signal, undefined, { session }),
+  stopAnswer: (session: string, key: string) => call<unknown>(`/answers/by-key/${key}`, undefined, undefined, { method: "DELETE", session }),
   preview: (session: string, input: RequestInput) => call<Preview>("/requests/preview", undefined, input, { session }),
   submit: (session: string, key: string, body: { request: RequestInput; reviewToken: string; consent: true; marketingOptIn: boolean; leaveEmpty: string }) =>
     call<{ reference: string }>("/requests", undefined, body, { session, key }),
   report: (session: string, key: string, body: { subject: Subject; category: string; note: string | null; excerpt: Excerpt | null; reportVersion: string }) =>
     call<{ reference: string }>("/reports", undefined, body, { session, key }),
   outcome: (session: string, key: string) =>
-    call<{ saved: boolean; receipt: { reference: string } | null }>(`/requests/by-key/${key}`, undefined, undefined, { session }),
+    call<{ saved: boolean; receipt: { reference: string } | null; progress?: "NEW" | "IN_PROGRESS" | "CLOSED" | null }>(`/requests/by-key/${key}`, undefined, undefined, { session }),
   rate: (session: string, subject: Subject, helpful: boolean) => call<unknown>("/ratings", undefined, { subject, helpful }, { session }),
   /** Whether a named address may still be opened, and where it goes now. */
   link: (key: string) => call<AletLink>(`/links/${encodeURIComponent(key)}`),

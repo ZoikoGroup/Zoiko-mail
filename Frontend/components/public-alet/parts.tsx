@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { AletError, aletApi, type AletConfig, type AletErrorInfo, type AletErrorKind, type AletLink, type Excerpt, type GuideSummary, type Subject } from "./api";
+import { AletError, aletApi, used, type AletConfig, type AletErrorInfo, type AletErrorKind, type AletLink, type Excerpt, type GuideSummary, type Subject } from "./api";
 import s from "./public-alet.module.css";
 import { t } from "./text";
 
@@ -23,16 +23,19 @@ export type View =
   | { name: "start" }
   | { name: "route"; id: string }
   | { name: "plans" }
-  | { name: "trust"; /** The statement to go to. */ key?: string }
+  | { name: "trust"; /** The statement to go to. */ key?: string; /** Or the topic. */ topic?: string }
   | { name: "contact" }
   | { name: "sales" }
   | { name: "privacy" }
   | { name: "clear" }
+  | { name: "menu" }
   | { name: "settings" };
 
-/** One question and the place its answer appears, in memory only. */
+/** One question and the place its answer appears. */
 export interface Turn {
   id: number;
+  /** When it was asked. */
+  at: number;
   question: string;
   /** Reused if the question is sent again after a lost reply. */
   key: string;
@@ -41,12 +44,24 @@ export interface Turn {
   earlier?: string;
   /** What was last written for the reader, in case this asks to change it. */
   draft?: string;
+  /** Asked aloud, so it is answered aloud. */
+  spoken?: boolean;
+}
+
+/** A conversation that was left for a new one. history.ts says how long it is kept. */
+export interface PastChat {
+  id: number;
+  title: string;
+  /** When its last question was asked. */
+  at: number;
+  questions: number;
 }
 
 export interface Preferences {
   large: boolean;
   reduceMotion: boolean;
   roomy: boolean;
+  /** Chosen in the header, for this chat only. */
   quiet: boolean;
 }
 
@@ -61,6 +76,12 @@ export interface ViewContext {
   back: () => void;
   announce: (message: string) => void;
   clear: () => void;
+  /** Conversations that can be opened again, newest first. */
+  chats: PastChat[];
+  /** What the open conversation is called, once there is something in it. */
+  chatTitle: string | null;
+  newChat: () => void;
+  openChat: (id: number) => void;
   /** Whether what is on screen has been sent, so the header stops asking for a review. */
   setSent: (sent: boolean) => void;
   prefs: Preferences;
@@ -208,12 +229,16 @@ export function Fallback({ ctx, kind }: { ctx: ViewContext; kind?: string }) {
 
 /** The main things a visitor can do, as on the first screen. */
 export function MainChoices({ ctx, labelledBy, label }: { ctx: ViewContext; labelledBy?: string; label?: string }) {
+  const pick = (event: string, view: View) => () => {
+    used(event);
+    ctx.go(view);
+  };
   return (
     <ul className={s.cards} aria-labelledby={labelledBy} aria-label={label}>
-      <Card action="explore_features" {...t.welcome.explore} onClick={() => ctx.go({ name: "topics" })} />
-      {screenOn(ctx, "plans") && <Card action="compare_plans" {...t.welcome.plans} onClick={() => ctx.go({ name: "plans" })} />}
-      <Card action="security_privacy" {...t.welcome.trust} onClick={() => ctx.go({ name: "trust" })} />
-      <Card action="contact_team" {...t.welcome.contact} onClick={() => ctx.go({ name: "contact" })} />
+      <Card action="explore_features" {...t.welcome.explore} onClick={pick("quick_explore", { name: "topics" })} />
+      {screenOn(ctx, "plans") && <Card action="compare_plans" {...t.welcome.plans} onClick={pick("quick_plans", { name: "plans" })} />}
+      <Card action="security_privacy" {...t.welcome.trust} onClick={pick("quick_trust", { name: "trust" })} />
+      <Card action="contact_team" {...t.welcome.contact} onClick={pick("quick_contact", { name: "contact" })} />
     </ul>
   );
 }
@@ -285,7 +310,7 @@ interface Failure {
   info: AletErrorInfo;
 }
 
-function Problem({ failure: { kind, info }, ctx, retry, otherwise }: { failure: Failure; ctx: ViewContext; retry: () => void; otherwise?: ReactNode }) {
+function Problem({ failure: { kind, info }, ctx, retry, otherwise, saying }: { failure: Failure; ctx: ViewContext; retry: () => void; otherwise?: ReactNode; /** In this screen's own words, when it is this screen that cannot load. */ saying?: string }) {
   const { title, text } = problemText(kind);
   const wait = useWait(info.retryAfter);
   // Asking again would give the same answer.
@@ -295,7 +320,7 @@ function Problem({ failure: { kind, info }, ctx, retry, otherwise }: { failure: 
     <div className={s.stack} data-problem={kind}>
       <div className={`${s.warning} ${s.alert}`}>
         <Title>{title}</Title>
-        <p>{text}</p>
+        <p>{kind === "OUTAGE" && saying ? saying : text}</p>
         {wait > 0 && <p>{t.wait(wait)}</p>}
       </div>
       {/* First, so they are in sight on a small screen. */}
@@ -312,7 +337,7 @@ function Problem({ failure: { kind, info }, ctx, retry, otherwise }: { failure: 
         ) : (
           <>
             <button type="button" className={`${s.button} ${s.primary}`} onClick={() => wait === 0 && retry()} aria-disabled={wait > 0}>
-              {t.retry}
+              {kind === "LOST" || kind === "SLOW" ? t.answer.checkFirst : t.retry}
             </button>
             <button type="button" className={s.button} onClick={ctx.close}>
               {t.closeChat}
@@ -340,11 +365,14 @@ function Problem({ failure: { kind, info }, ctx, retry, otherwise }: { failure: 
   );
 }
 
+/** How often a screen that states facts asks whether they still hold. */
+const FRESH_MS = 60_000;
+
 /**
  * Loads a view's data. Nothing retries by itself, and a reply that arrives
  * after the visitor has moved on or cleared the chat is ignored.
  */
-export function Load<T>({ ctx, id, keep, recheck, waiting, saying, otherwise, load, done, until, onReturn, watch, children }: {
+export function Load<T>({ ctx, id, keep, recheck, waiting, saying, otherwise, load, done, until, onReturn, watch, failed, children }: {
   ctx: ViewContext;
   id: string;
   keep?: boolean;
@@ -363,10 +391,14 @@ export function Load<T>({ ctx, id, keep, recheck, waiting, saying, otherwise, lo
   onReturn?: boolean | "keep"; // "keep": stays on screen if that fails
   /** When this changes, what is kept is checked again. */
   watch?: number;
-  children: (data: T) => ReactNode;
+  /** What to say, in this screen's own words, when it cannot load. */
+  failed?: string;
+  /** `doubt`: this could not be checked again just now, so nothing may be acted on. */
+  children: (data: T, doubt: boolean, again: () => void) => ReactNode;
 }) {
   const [data, setData] = useState<T | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
+  const [doubt, setDoubt] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const box = useRef<HTMLDivElement>(null);
   const latest = useRef({ ctx, load, done, recheck, saying });
@@ -376,6 +408,8 @@ export function Load<T>({ ctx, id, keep, recheck, waiting, saying, otherwise, lo
   const wasOffline = useRef(false);
   const cameBack = useRef(false);
   const shown = useRef<T | null>(null);
+  /** Somebody pressed "Check again", so the result is said even if it is the same. */
+  const pressed = useRef(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -399,10 +433,12 @@ export function Load<T>({ ctx, id, keep, recheck, waiting, saying, otherwise, lo
         const before = shown.current;
         shown.current = result;
         setData(result);
+        setDoubt(false);
         if (kept !== undefined) return;
         const message = latest.current.done(result);
         // Asked again by itself and nothing is different: nothing to say.
-        if (before !== null && !refocus.current && !wasOffline.current && message === latest.current.done(before)) return;
+        if (before !== null && !pressed.current && !refocus.current && !wasOffline.current && message === latest.current.done(before)) return;
+        pressed.current = false;
         now.ctx.announce(wasOffline.current ? `${t.restored} ${message}` : message);
         wasOffline.current = false;
       })
@@ -410,7 +446,12 @@ export function Load<T>({ ctx, id, keep, recheck, waiting, saying, otherwise, lo
         if (controller.signal.aborted) return;
         const kind = error instanceof AletError ? error.kind : "OUTAGE";
         const lost = kind === "OFFLINE" || kind === "OUTAGE" || kind === "RATE_LIMITED";
-        if (onReturn === "keep" && lost && shown.current !== null && !refocus.current) return;
+        if (onReturn === "keep" && lost && shown.current !== null) {
+          setDoubt(true);
+          now.ctx.announce(t.doubt);
+          refocus.current = false;
+          return;
+        }
         shown.current = null;
         setData(null);
         setFailure({ kind, info: error instanceof AletError ? error.info : {} });
@@ -472,30 +513,53 @@ export function Load<T>({ ctx, id, keep, recheck, waiting, saying, otherwise, lo
       if (document.visibilityState === "hidden") left = Date.now();
       else if (left && Date.now() - left > 60_000) {
         again();
+        left = 0;
         // The links and what is switched on may have changed as well.
         latest.current.ctx.refresh();
       }
     };
-    if (onReturn) document.addEventListener("visibilitychange", seen);
+    if (onReturn) {
+      document.addEventListener("visibilitychange", seen);
+      window.addEventListener("online", again);
+    }
+    // While somebody is reading: what is withdrawn goes within a minute or so.
+    const often = onReturn ? setInterval(() => document.visibilityState === "visible" && again(), FRESH_MS) : undefined;
     return () => {
       clearTimeout(timer);
+      clearInterval(often);
+      window.removeEventListener("online", again);
       document.removeEventListener("visibilitychange", seen);
     };
   }, [ends, onReturn]);
 
+  const again = useCallback(() => {
+    pressed.current = true;
+    setAttempt((n) => n + 1);
+  }, []);
   const retry = useCallback(() => {
     refocus.current = true;
+    shown.current = null;
     setData(null);
     setAttempt((n) => n + 1);
   }, []);
   return (
     <div ref={box} tabIndex={-1} className={`${s.stack} ${s.load}`}>
       {failure ? (
-        <Problem failure={failure} ctx={ctx} retry={retry} otherwise={otherwise} />
+        <Problem failure={failure} ctx={ctx} retry={retry} otherwise={otherwise} saying={failed} />
       ) : data === null ? (
         <div className={s.muted}>{waiting}</div>
       ) : (
-        children(data)
+        <>
+          {doubt && (
+            <div className={`${s.warning} ${s.stack}`} data-doubt>
+              <p>{t.doubt}</p>
+              <button type="button" className={s.button} onClick={again}>
+                {t.checkAgain}
+              </button>
+            </div>
+          )}
+          {children(data, doubt, again)}
+        </>
       )}
     </div>
   );
@@ -553,6 +617,9 @@ export function GuideList({ guides, ctx }: { guides: GuideSummary[]; ctx: ViewCo
 
 export const date = (iso: string) => new Date(iso).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" });
 
+/** "Today", or the date for anything older. */
+export const dayOf = (at: number) => (new Date(at).toDateString() === new Date().toDateString() ? t.today : date(new Date(at).toISOString()));
+
 /** Opens the support form with something to start from, or the contact page. */
 export function AskTeam({ ctx, category, message, label, primary }: { ctx: ViewContext; category?: string; message?: string; label?: string; primary?: boolean }) {
   const hasForm = ctx.config.forms.some((f) => f.kind === "SUPPORT");
@@ -598,22 +665,29 @@ export function Choice({ id, label, value, onChange, options, empty }: {
 export function StepMarks({ ctx, id, steps }: { ctx: ViewContext; id: string; steps: string[] }) {
   const [marks, setMarks] = useKept<Record<number, "done" | "skipped" | "still" | undefined>>(ctx, `steps:${id}`, {});
   const count = Object.values(marks).filter(Boolean).length;
+  const mark = (i: number, next: "done" | "skipped" | "still") => {
+    const off = marks[i] === next;
+    setMarks({ ...marks, [i]: off ? undefined : next });
+    ctx.announce(off ? t.steps.unmarked(i + 1) : t.steps.marked(i + 1, t.steps[next]));
+  };
   return (
     <>
       <ol className={s.steps}>
         {steps.map((step, i) => (
           <li key={step}>
-            <span id={`alet-step-${i}`}>{step}</span>
+            <span id={`alet-step-${i}`}>
+              <span className={s.step}>{t.steps.step(i + 1, steps.length)}</span> {step}
+            </span>
             <div className={s.row} role="group" aria-labelledby={`alet-step-${i}`}>
-              {(["done", "skipped", "still"] as const).map((mark) => (
+              {(["done", "skipped", "still"] as const).map((each) => (
                 <button
-                  key={mark}
+                  key={each}
                   type="button"
                   className={s.toggle}
-                  aria-pressed={marks[i] === mark}
-                  onClick={() => setMarks({ ...marks, [i]: marks[i] === mark ? undefined : mark })}
+                  aria-pressed={marks[i] === each}
+                  onClick={() => mark(i, each)}
                 >
-                  {t.steps[mark]}
+                  {t.steps[each]}
                 </button>
               ))}
             </div>
@@ -621,6 +695,12 @@ export function StepMarks({ ctx, id, steps }: { ctx: ViewContext; id: string; st
         ))}
       </ol>
       <p className={s.muted}>{t.steps.count(count, steps.length)}</p>
+      {Object.values(marks).includes("still") && (
+        <div className={`${s.block} ${s.stack}`} data-still>
+          <p>{t.steps.stillHelp}</p>
+          <AskTeam ctx={ctx} />
+        </div>
+      )}
     </>
   );
 }

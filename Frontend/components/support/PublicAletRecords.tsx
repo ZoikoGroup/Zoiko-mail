@@ -42,13 +42,14 @@ export function fieldsFor(kind: RecordKind, topic: string, data: AletOverview): 
       ];
     case "NOTICE":
       return [
-        { id: "state", label: "Stage", options: topic === "maintenance" ? list("PLANNED", "IN_PROGRESS", "COMPLETED", "CANCELLED") : list("INVESTIGATING", "IDENTIFIED", "MONITORING", "RESOLVED") },
+        { id: "state", label: "Stage", options: topic === "information" ? list("CURRENT", "ENDED") : topic === "maintenance" ? list("PLANNED", "IN_PROGRESS", "COMPLETED", "CANCELLED") : list("INVESTIGATING", "IDENTIFIED", "MONITORING", "RESOLVED") },
         { id: "components", label: `Parts affected, separated by commas (${data.components.map((c) => c.id).join(", ")})` },
         { id: "region", label: "Where it applies, in approved words (blank says nothing about region)", optional: true },
         { id: "update", label: "Update for visitors: what they may notice, and what is known", type: "area" },
         { id: "startsAt", label: "Started, or starts", type: "datetime-local" },
         { id: "endsAt", label: "Ended, or ends (needed for maintenance)", type: "datetime-local", optional: true },
         { id: "estimatedAt", label: "Recovery estimate, only if approved for publication", type: "datetime-local", optional: true },
+        { id: "nextUpdateAt", label: "Next update expected, only if the team will keep to it", type: "datetime-local", optional: true },
       ];
     case "HEALTH":
       return data.components.map((c) => ({
@@ -82,7 +83,7 @@ export function toBody(kind: RecordKind, f: Fields): Record<string, unknown> {
     case "CAPABILITY":
       return { provider: f.provider, state: f.state, caveats: split(f.caveats) };
     case "NOTICE":
-      return { state: f.state, components: split(f.components, ","), region: f.region?.trim() || null, update: f.update?.replace(/\s+/g, " ").trim(), startsAt: instant(f.startsAt), endsAt: instant(f.endsAt), estimatedAt: instant(f.estimatedAt) };
+      return { state: f.state, components: split(f.components, ","), region: f.region?.trim() || null, update: f.update?.replace(/\s+/g, " ").trim(), startsAt: instant(f.startsAt), endsAt: instant(f.endsAt), estimatedAt: instant(f.estimatedAt), nextUpdateAt: instant(f.nextUpdateAt) };
     case "HEALTH":
       return { components: Object.entries(f).filter(([, state]) => state).map(([id, state]) => ({ id, state })) };
   }

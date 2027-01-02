@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import { env } from "../../config/env.js";
 import { prisma } from "../../config/prisma.js";
 import { AppError } from "../../common/errors/AppError.js";
+import { countsOn } from "./public-alet.catalog.js";
 import { ErrorCodes } from "../../common/errors/errorCodes.js";
 
 export const SESSION_HEADER = "x-alet-session";
@@ -73,6 +74,15 @@ export const guestSessions = {
     }
   },
 
+  /** Adds one to the day's total for something that happened. */
+  async count(event: string): Promise<void> {
+    if (!countsOn()) return;
+    const day = new Date().toISOString().slice(0, 10);
+    await prisma.$executeRaw`
+      INSERT INTO public_alet_counts (day, event, total) VALUES (${day}, ${event}, 1)
+      ON CONFLICT (day, event) DO UPDATE SET total = public_alet_counts.total + 1`;
+  },
+
   async start(locale: string): Promise<{ token: string; expiresAt: Date }> {
     const minutes = env.PUBLIC_ALET_SESSION_MINUTES;
     if (minutes === undefined) {
@@ -138,12 +148,15 @@ export const guestSessions = {
    * the answer arrived. Waits for a copy still being saved, so "not saved" is
    * never said about one that is about to succeed.
    */
-  async outcome(token: string | undefined, key: string): Promise<{ saved: boolean; receipt: Prisma.JsonValue }> {
+  async outcome(token: string | undefined, key: string): Promise<{ saved: boolean; receipt: Prisma.JsonValue; progress: string | null }> {
     if (!KEY.test(key)) throw new AppError("A valid request key is required.", 400, ErrorCodes.VALIDATION_ERROR);
     return prisma.$transaction(async (tx) => {
       const { id: sessionId } = await lockSession(tx, token);
       const row = await tx.publicAletAction.findUnique({ where: { sessionId_key: { sessionId, key } } });
-      return { saved: row !== null, receipt: row?.receipt ?? null };
+      const reference = (row?.receipt as { reference?: string } | null | undefined)?.reference;
+      // Only for whoever sent it, while their chat is open: how far it has got, and nothing else.
+      const sent = reference ? await tx.publicAletSubmission.findUnique({ where: { reference }, select: { status: true } }) : null;
+      return { saved: row !== null, receipt: row?.receipt ?? null, progress: sent?.status ?? null };
     });
   },
 };

@@ -70,7 +70,7 @@ export default function AuthShowcase() {
         </h1>
 
         <p className="mt-[1.9vh] max-w-[38rem] text-[clamp(1rem,1.17vw,1.4rem)] leading-[1.55] text-[#33415e] dark:text-slate-300">
-          A modern HR platform for a global workforce.
+          Business email that turns communication into accountable work.
           <br />
           Compliant. Connected. Built for what&apos;s next.
         </p>

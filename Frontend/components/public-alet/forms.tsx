@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { AletError, aletApi, newKey, type AletErrorKind, type Excerpt, type FieldId, type Preview, type RequestInput, type Subject } from "./api";
+import { AletError, aletApi, newKey, used, type AletErrorKind, type Excerpt, type FieldId, type Preview, type RequestInput, type Subject } from "./api";
 import { Choice, Fallback, Out, Reference, Title, useKept, withSession, type View, type ViewContext } from "./parts";
 import s from "./public-alet.module.css";
 import { looksLikeSecret } from "./secret-screen";
@@ -48,6 +48,9 @@ const IDLE: Sending = { phase: "editing", key: "", token: "", reference: "", pro
  * sends again by itself.
  */
 function useSending(ctx: ViewContext, id: string) {
+  const report = id.startsWith("reporting:");
+  const sales = id === "sending:SALES";
+  const count = (what: "sent" | "failed" | "unknown") => used(report ? (what === "sent" ? "report_sent" : "report_failed") : `form_${what}`);
   const [kept, setState] = useKept<Sending>(ctx, id, IDLE);
   // Left while it was on its way: the outcome was never seen.
   const [wasLeft, setWasLeft] = useState(kept.phase === "sending" || kept.phase === "checking");
@@ -62,6 +65,7 @@ function useSending(ctx: ViewContext, id: string) {
   const send = async (request: (token: string, key: string) => Promise<{ reference: string }>) => {
     if (state.phase === "sending") return;
     let now = set({ phase: "sending", problem: "", elsewhere: false });
+    ctx.announce(sales ? t.send.sendingSales : t.send.sendingIt);
     const finish = (next: Partial<Sending>) => {
       now = { ...now, ...next };
       setState(now);
@@ -69,8 +73,10 @@ function useSending(ctx: ViewContext, id: string) {
     try {
       const { reference } = await request(now.token, now.key);
       finish({ phase: "done", reference });
+      count("sent");
     } catch (error) {
       const kind = kindOf(error);
+      count(kind === "OUTAGE" || kind === "OFFLINE" ? "unknown" : "failed");
       if (kind === "OUTAGE" || kind === "OFFLINE") return finish({ phase: "unknown", problem: t.send.unknownTitle });
       if (kind === "SESSION") ctx.forget();
       // The form, its reasons or whether it is open may have changed.
@@ -86,6 +92,7 @@ function useSending(ctx: ViewContext, id: string) {
 
   const check = async () => {
     set({ phase: "checking", problem: "" });
+    ctx.announce(t.send.checking);
     const finish = (next: Partial<Sending>) => {
       setState({ ...state, ...next });
     };
@@ -154,7 +161,32 @@ function Trap({ value, onChange }: { value: string; onChange: (value: string) =>
   );
 }
 
-function Receipt({ ctx, title, text, reference, rows = [], onDone }: { ctx: ViewContext; title: string; text: string; reference: string; rows?: Array<[string, string]>; onDone: () => void }) {
+/** How far it has got: only for the session that sent it, and only while that is open. */
+function Progress({ ctx, state }: { ctx: ViewContext; state: Sending }) {
+  const [said, setSaid] = useState("");
+  const look = async () => {
+    const say = (words: string) => {
+      setSaid(words);
+      ctx.announce(words);
+    };
+    try {
+      const { progress } = await aletApi.outcome(state.token, state.key);
+      say(progress ? t.send.progressIs[progress] : t.send.progressUnknown);
+    } catch (error) {
+      say(kindOf(error) === "SESSION" ? t.send.progressUnknown : t.send.progressFailed);
+    }
+  };
+  return (
+    <div data-progress>
+      <button type="button" className={s.link} onClick={() => void look()}>
+        {t.send.progress}
+      </button>
+      {said && <p>{said}</p>}
+    </div>
+  );
+}
+
+function Receipt({ ctx, title, text, state, rows = [], onDone }: { ctx: ViewContext; title: string; text: string; state: Sending; rows?: Array<[string, string | null | undefined]>; onDone: () => void }) {
   const { setSent } = ctx;
   useEffect(() => {
     setSent(true);
@@ -165,11 +197,12 @@ function Receipt({ ctx, title, text, reference, rows = [], onDone }: { ctx: View
       <Title take>{title}</Title>
       <p>
         {t.send.reference}: <strong>
-          <Reference ctx={ctx} value={reference} />
+          <Reference ctx={ctx} value={state.reference} />
         </strong>
       </p>
       {rows.length > 0 && <Shown rows={rows} />}
       <p>{text}</p>
+      <Progress ctx={ctx} state={state} />
       <button type="button" className={s.button} onClick={() => { onDone(); ctx.back(); }}>
         {t.send.done}
       </button>
@@ -198,6 +231,9 @@ function Shown({ rows }: { rows: Array<[string, string | null | undefined]> }) {
 const NAME = String.raw`[\p{L}\p{N}!#$%&'*+/=?^_\x60{|}~-]+`;
 const EMAIL = new RegExp(String.raw`^${NAME}(?:\.${NAME})*@(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?\.)+(?:xn--[a-z0-9-]+|\p{L}{2,})$`, "iu");
 
+/** Of a question put in the message for the visitor. */
+const MAX_PREFILLED = 1000;
+
 type Draft = { category: string } & Record<FieldId, string>;
 
 /** Draft, review, agree, send. Nothing leaves this page before the review. */
@@ -214,6 +250,7 @@ export function RequestForm({ ctx, view }: { ctx: ViewContext; view: Extract<Vie
   const [trap, setTrap] = useState("");
   // Focus follows the visitor back from the review to the form.
   const [returned, setReturned] = useState(false);
+  const [prefilled, setPrefilled] = useKept(ctx, `prefilled:${kind}`, "");
 
   // What the visitor chose to get here wins over an older draft, but only
   // once: coming back to this screen must not undo a change made since.
@@ -221,7 +258,11 @@ export function RequestForm({ ctx, view }: { ctx: ViewContext; view: Extract<Vie
     if (ctx.saved.get(`from:${kind}`) === view) return;
     ctx.saved.set(`from:${kind}`, view);
     if (!view.category && !view.message) return;
-    setDraft({ ...draft, category: view.category ?? draft.category, message: draft.message.trim() ? draft.message : (view.message ?? "") });
+    setDraft({ ...draft, category: view.category ?? draft.category, message: draft.message.trim() ? draft.message : (view.message ?? "").slice(0, MAX_PREFILLED) });
+    if (view.message && !draft.message.trim()) {
+      setPrefilled(view.message.slice(0, MAX_PREFILLED));
+      ctx.announce(t.request.prefilled);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view, kind]);
 
@@ -234,10 +275,16 @@ export function RequestForm({ ctx, view }: { ctx: ViewContext; view: Extract<Vie
       </>
     );
   }
-  if (state.phase === "done") return <Receipt ctx={ctx} title={t.request.confirmed} text={t.request.confirmedText} reference={state.reference} rows={preview ? [[t.request.category, form.categories.find((c) => c.id === preview.input.category)?.label ?? ""], [t.request.goesTo, preview.recipient]] : []} onDone={() => { reset(); setDraft({ ...draft, category: "", message: "" }); }} />;
-  if (state.phase === "unknown" || state.phase === "checking") return <Unknown ctx={ctx} state={state} check={check} reset={() => { setReturned(true); reset(); }} kind={kind} />;
-
   const label = (id: string) => form.categories.find((c) => c.id === id)?.label ?? id;
+  /** The same list before sending and on the receipt. */
+  const rowsOf = ({ input, recipient, about: plans }: Preview): Array<[string, string | null | undefined]> => [
+    [t.request.goesTo, recipient],
+    [t.request.category, label(input.category)],
+    ...form.fields.map(({ id }): [string, string | null] => [t.request.fields[id], input[id]]),
+    [t.request.plans, plans?.join(", ")],
+  ];
+  if (state.phase === "done") return <Receipt ctx={ctx} title={t.request.confirmedFor[kind] ?? t.request.confirmed} text={t.request.confirmedTextFor[kind] ?? t.request.confirmedText} state={state} rows={preview ? rowsOf(preview) : []} onDone={() => { reset(); setDraft({ ...draft, category: "", message: "" }); }} />;
+  if (state.phase === "unknown" || state.phase === "checking") return <Unknown ctx={ctx} state={state} check={check} reset={() => { setReturned(true); reset(); }} kind={kind} />;
 
   if ((state.phase === "review" || state.phase === "sending") && preview) {
     const { input } = preview;
@@ -252,17 +299,10 @@ export function RequestForm({ ctx, view }: { ctx: ViewContext; view: Extract<Vie
       void send((token, key) => aletApi.submit(token, key, { request: input, reviewToken: preview.reviewToken, consent: true, marketingOptIn: updates, leaveEmpty: trap }));
     };
     return (
-      <form onSubmit={submit} className={s.stack} data-phase="review">
+      <form key="review" onSubmit={submit} className={s.stack} data-phase="review">
         <Title take>{t.request.reviewTitle}</Title>
         <p>{t.request.reviewText}</p>
-        <Shown
-          rows={[
-            [t.request.goesTo, preview.recipient],
-            [t.request.category, label(input.category)],
-            ...form.fields.map(({ id }): [string, string | null] => [t.request.fields[id], input[id]]),
-            [t.request.plans, preview.about?.join(", ")],
-          ]}
-        />
+        <Shown rows={rowsOf(preview)} />
         <Notice ctx={ctx} version={preview.noticeVersion} />
         <Trap value={trap} onChange={setTrap} />
         <label className={s.check}>
@@ -278,8 +318,8 @@ export function RequestForm({ ctx, view }: { ctx: ViewContext; view: Extract<Vie
         <Problem>{state.problem}</Problem>
         {state.elsewhere && <Fallback ctx={ctx} kind={kind} />}
         <div className={s.row}>
-          <button type="submit" className={`${s.button} ${s.primary}`} aria-disabled={sending}>
-            {sending ? t.send.sending : state.problem === t.send.notSaved ? t.send.again : t.request.submit}
+          <button type="submit" className={`${s.button} ${s.primary}`} aria-disabled={sending || !agree}>
+            {sending ? t.send.sending : state.problem === t.send.notSaved ? t.send.again : (t.request.submitFor[`${kind}:${input.category}`] ?? t.request.submitFor[kind] ?? t.request.submit)}
           </button>
           {!sending && (
             <button type="button" className={s.button} onClick={() => { setAgree(false); setReturned(true); set({ phase: "editing", problem: "" }); }}>
@@ -287,6 +327,7 @@ export function RequestForm({ ctx, view }: { ctx: ViewContext; view: Extract<Vie
             </button>
           )}
         </div>
+        <p className={s.muted}>{t.request.referenceNote}</p>
       </form>
     );
   }
@@ -325,6 +366,7 @@ export function RequestForm({ ctx, view }: { ctx: ViewContext; view: Extract<Vie
       setPreview(checked);
       setAgree(false);
       set({ phase: "review", key: newKey(), token, problem: "" });
+      used("form_review");
     } catch (error) {
       const problem = kindOf(error);
       if (problem === "CLOSED" || problem === "REFUSED") ctx.refresh();
@@ -356,7 +398,17 @@ export function RequestForm({ ctx, view }: { ctx: ViewContext; view: Extract<Vie
       <div key={id} className={s.field}>
         <label htmlFor={`alet-${id}`}>{text}</label>
         {id === "message" ? (
-          <textarea {...common} dir="auto" rows={5} maxLength={2000} />
+          <>
+            {prefilled && draft.message === prefilled && (
+              <p className={s.muted} data-prefilled>
+                {t.request.prefilled}{" "}
+                <button type="button" className={s.link} onClick={() => { change("message")(""); setPrefilled(""); document.getElementById("alet-message")?.focus(); }}>
+                  {t.request.prefilledUndo}
+                </button>
+              </p>
+            )}
+            <textarea {...common} dir="auto" rows={5} maxLength={2000} />
+          </>
         ) : (
           <input {...common} dir={id === "email" ? "ltr" : "auto"} type={id === "email" ? "email" : "text"} autoComplete={id === "email" ? "email" : id === "name" ? "name" : "organization"} maxLength={id === "email" ? 254 : 120} />
         )}
@@ -366,7 +418,8 @@ export function RequestForm({ ctx, view }: { ctx: ViewContext; view: Extract<Vie
   };
 
   return (
-    <form onSubmit={(e) => void review(e)} noValidate className={`${s.stack} ${s.caps}`} data-phase="editing">
+    // A key for each step, so that its title takes focus every time and not only the first.
+    <form key="editing" onSubmit={(e) => void review(e)} noValidate className={`${s.stack} ${s.caps}`} data-phase="editing">
       <Title take={Boolean(state.problem) || returned}>{form.title}</Title>
       <Problem>{state.problem}</Problem>
       {state.elsewhere && <Fallback ctx={ctx} kind={kind} />}
@@ -407,9 +460,10 @@ export function Rating({ ctx, subject, excerpt }: { ctx: ViewContext; subject: S
     try {
       await withSession(ctx, (token) => aletApi.rate(token, subject, helpful));
       setGiven(helpful);
+      used(helpful ? "rating_yes" : "rating_no");
       ctx.announce(helpful ? t.rating.thanks : t.rating.thanksNo);
     } catch (error) {
-      const why = kindOf(error) === "SUBJECT" ? t.send.subject : t.rating.failed;
+      const why = kindOf(error) === "SUBJECT" ? t.send.subject : kindOf(error) === "RATE_LIMITED" ? t.rating.tooMany : t.rating.failed;
       setFailed(why);
       ctx.announce(why);
     } finally {
@@ -422,6 +476,7 @@ export function Rating({ ctx, subject, excerpt }: { ctx: ViewContext; subject: S
         <span className={s.ask} aria-hidden>{t.rating.ask}</span>
         {[true, false].map((helpful) => (
           <button key={String(helpful)} type="button" className={s.toggle} aria-pressed={given === helpful} aria-disabled={busy} onClick={() => void rate(helpful)}>
+            <span aria-hidden>{helpful ? "✓ " : "✕ "}</span>
             {helpful ? t.rating.yes : t.rating.no}
           </button>
         ))}
@@ -452,7 +507,7 @@ export function ReportForm({ ctx, subject, excerpt }: { ctx: ViewContext; subjec
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
-  if (state.phase === "done") return <Receipt ctx={ctx} title={t.report.confirmed} text={t.report.confirmedText} reference={state.reference} onDone={() => { reset(); setDraft({ reason: "", note: "" }); }} />;
+  if (state.phase === "done") return <Receipt ctx={ctx} title={t.report.confirmed} text={t.report.confirmedText} state={state} onDone={() => { reset(); setDraft({ reason: "", note: "" }); }} />;
   if (state.phase === "unknown" || state.phase === "checking") return <Unknown ctx={ctx} state={state} check={check} reset={() => { setReturned(true); reset(); }} />;
 
   const about = subject.type === "guide" ? t.report.aboutGuide(subject.key, subject.version) : t.report.aboutAnswer;
@@ -462,6 +517,7 @@ export function ReportForm({ ctx, subject, excerpt }: { ctx: ViewContext; subjec
     return (
       <form
         className={s.stack}
+        key="review"
         data-phase="review"
         onSubmit={(e) => {
           e.preventDefault();
@@ -515,7 +571,7 @@ export function ReportForm({ ctx, subject, excerpt }: { ctx: ViewContext; subjec
     }
   };
   return (
-    <form onSubmit={(e) => void review(e)} className={s.stack} data-phase="editing">
+    <form key="editing" onSubmit={(e) => void review(e)} className={s.stack} data-phase="editing">
       <Title take={Boolean(state.problem) || returned}>{t.report.title}</Title>
       <Problem>{state.problem}</Problem>
       <p>{t.report.text}</p>
@@ -528,6 +584,20 @@ export function ReportForm({ ctx, subject, excerpt }: { ctx: ViewContext; subjec
           </label>
         ))}
       </fieldset>
+      {(draft.reason === "PRIVACY" || draft.reason === "UNSAFE") && (
+        <div className={`${s.warning} ${s.stack}`} data-serious>
+          <p>{t.report.serious}</p>
+          <div className={s.row}>
+            <button type="button" className={s.button} onClick={() => ctx.go({ name: "security" })}>
+              {t.security.title}
+            </button>
+            <button type="button" className={s.button} onClick={() => ctx.go({ name: "privacy" })}>
+              {t.answer.route.privacy.action}
+            </button>
+            {ctx.config.links.abuse && <Out link={ctx.config.links.abuse} />}
+          </div>
+        </div>
+      )}
       <div className={s.field}>
         <label htmlFor="alet-note">
           {t.report.note}

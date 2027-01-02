@@ -12,7 +12,7 @@ export const DEFAULT_LOCALE = "en-US";
 export const GUIDE_TOPICS = [
   { id: "features", label: "Features", description: "What Zoiko Mail does" },
   { id: "getting-started", label: "Get started", description: "Workspace, invited members" },
-  { id: "connections", label: "Connect email", description: "Gmail and Microsoft 365" },
+  { id: "connections", label: "Connect email", description: "Using a mailbox you already have" },
   { id: "domains", label: "Domains & DNS", description: "SPF, DKIM and DMARC" },
   { id: "mail", label: "Using Mail", description: "Write, find and organize email" },
   { id: "calendar", label: "Calendar", description: "Events, invitations and booking" },
@@ -50,6 +50,9 @@ export const LINK_KEYS = [
   "contact_privacy",
   "status_page",
   "pricing",
+  "product_page",
+  "contact_page",
+  "report_abuse",
   "spf_standard",
   "dkim_standard",
   "dmarc_standard",
@@ -91,6 +94,12 @@ export function linkDestination(key: LinkKey): { label: string; url: string } | 
       return env.PUBLIC_ALET_STATUS_URL ? { label: "Official status page", url: env.PUBLIC_ALET_STATUS_URL } : null;
     case "pricing":
       return env.PUBLIC_ALET_PRICING_URL ? { label: "Plans and pricing", url: env.PUBLIC_ALET_PRICING_URL } : null;
+    case "product_page":
+      return env.PUBLIC_ALET_PRODUCT_URL ? { label: "Zoiko Mail product page", url: env.PUBLIC_ALET_PRODUCT_URL } : null;
+    case "contact_page":
+      return env.PUBLIC_ALET_CONTACT_URL ? { label: "Zoiko Mail contact page", url: env.PUBLIC_ALET_CONTACT_URL } : null;
+    case "report_abuse":
+      return env.PUBLIC_ALET_ABUSE_URL ? { label: "Report abuse or a security problem", url: env.PUBLIC_ALET_ABUSE_URL } : null;
     case "spf_standard":
       return { label: "SPF standard, RFC 7208 (rfc-editor.org)", url: "https://www.rfc-editor.org/rfc/rfc7208" };
     case "dkim_standard":
@@ -169,11 +178,39 @@ export const aiProvider = () => ({
 export const aiConfigured = () =>
   env.PUBLIC_ALET_AI_ENABLED && Boolean(aiProvider().apiKey) && env.PUBLIC_ALET_SESSION_MINUTES !== undefined;
 
+/**
+ * Part of every query for what visitors may read. In production, only what a
+ * named person approved. Elsewhere the local demo wording may be shown, marked
+ * as not reviewed.
+ */
+export const reviewedHere = () => (env.NODE_ENV === "production" ? { approvedByUserId: { not: null } } : {});
+
+/** A public answer must rest on published wording, so this is for development only. */
+export const writingHelpOn = () => env.PUBLIC_ALET_WRITING_HELP && env.NODE_ENV !== "production";
+
+/** Speaking a question, and hearing the answer. The browser does the listening. */
+export const voiceOn = () => env.PUBLIC_ALET_VOICE_ENABLED ?? env.NODE_ENV !== "production";
+
+/** Daily totals of use. They hold nothing about a visitor, but Privacy has to agree to them first. */
+export const countsOn = () => env.PUBLIC_ALET_USAGE_COUNTS ?? env.NODE_ENV !== "production";
+
+/** Everything that may be counted. Nothing else is accepted, so no words can get in. */
+export const USAGE_EVENTS = [
+  "widget_open", "widget_close", "widget_error",
+  "quick_explore", "quick_plans", "quick_trust", "quick_contact",
+  "topic_open", "guide_open", "source_open", "search_none",
+  "question_sent", "question_blocked", "answer_stopped", "answer_failed",
+  "answer_grounded", "answer_guide", "answer_unverified", "answer_clarify", "answer_screen", "answer_other",
+  "plans_open", "plans_compared", "status_open", "moving_open", "start_open", "problem_open", "problem_solved", "problem_escalated",
+  "contact_open", "form_start", "form_review", "form_sent", "form_failed", "form_unknown",
+  "rating_yes", "rating_no", "report_start", "report_sent", "report_failed", "voice_used",
+] as const;
+
 /** Guided help for a problem, in the order the design fixes. */
 export const PROBLEM_ROUTES = [
   { id: "sending", title: "Messages are not sending", description: "Understand common causes and next steps", guideKey: "cannot-send", component: "sending" },
   { id: "receiving", title: "I am not receiving email", description: "Review filters, routing and basic checks", guideKey: "cannot-receive", component: "receiving" },
-  { id: "connecting", title: "Account or email app connection", description: "Learn about approved connection guidance", guideKey: "cannot-connect", component: null },
+  { id: "connecting", title: "Account or email app connection", description: "Learn about approved connection guidance", guideKey: "cannot-connect", component: "mailbox-connection" },
   { id: "authentication", title: "SPF, DKIM, DMARC or custom domain", description: "Find verified authentication resources", guideKey: "domain-authentication", component: null },
 ] as const;
 
@@ -260,11 +297,12 @@ export const FORMS: Record<
   },
   SECURITY: {
     title: "Ask for security information",
-    intro: "Use this for a security or compliance review. Please leave out incident details, passwords and keys.",
+    intro: "Use this for a security or compliance review. Please leave out incident details, passwords and keys. Some assurance documents require human review before they can be shared.",
     categories: [
       { id: "security-review", label: "Security questionnaire or review" },
       { id: "certifications", label: "Certifications and reports" },
       { id: "data-protection", label: "Data protection" },
+      { id: "email-authentication", label: "Email authentication" },
       { id: "resilience", label: "Resilience and continuity" },
       { id: "architecture", label: "Architecture" },
       { id: "other", label: "Something else" },
@@ -329,6 +367,18 @@ export const REPORT_REASONS = [
   { id: "OTHER", label: "Something else", priority: 2, restricted: false },
 ] as const;
 
+/** Guides that are only true of a provider or domain once a record says so. */
+export const RESTS_ON_RECORD: Record<string, (typeof MOVE_GOALS)[number]["id"]> = {
+  "connect-existing-email": "connect",
+  "prepare-to-connect": "connect",
+  "use-your-own-domain": "host",
+  "prepare-to-host": "host",
+  "prepare-to-migrate": "migrate",
+};
+
+/** What came of a closed request or report. */
+export const RESULTS = ["FIXED", "ANSWERED", "NO_CHANGE", "DUPLICATE", "INVALID"] as const;
+
 /** What staff can stop at once. Links are separate: `link:<key>`. */
 export const SCREENS = ["plans", "status", "moving", "problems", "start"] as const;
 export const FEATURE_SWITCHES = ["chat", "ai", "feedback", ...SCREENS, ...FORM_KINDS.map((k) => `form:${k.toLowerCase()}`)];
@@ -339,6 +389,6 @@ export const TOPICS: Record<ContentKind, Array<{ id: string; label: string }>> =
   CLAIM: CLAIM_TOPICS.map(({ id, label }) => ({ id, label })),
   PLAN: [{ id: "plans", label: "Plans" }],
   CAPABILITY: MOVE_GOALS.map(({ id, title }) => ({ id, label: title })),
-  NOTICE: [{ id: "incident", label: "Incident" }, { id: "maintenance", label: "Maintenance" }],
+  NOTICE: [{ id: "incident", label: "Incident" }, { id: "maintenance", label: "Maintenance" }, { id: "information", label: "Information" }],
   HEALTH: [{ id: "health", label: "Service status" }],
 };

@@ -2,11 +2,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ArrowRight, X } from "lucide-react";
-import { aletApi, type AnswerRoute, type Article, type GuideSummary, type Topic } from "./api";
+import { aletApi, used, type AnswerRoute, type Article, type GuideSummary, type Topic } from "./api";
 import { Conversation, RouteHint, Talk } from "./answer";
 import { MovingGoal, MovingView, Plans, Problems, Status } from "./facts";
 import { Rating, ReportForm, RequestForm } from "./forms";
-import { AskTeam, Card, Choice, Fallback, GuideList, IncidentNote, Load, MainChoices, Next, Out, StepMarks, Title, date, screenOn, stillCurrent, useKept, useQuiet, type Preferences, type View, type ViewContext } from "./parts";
+import { AskTeam, Card, Choice, Fallback, GuideList, IncidentNote, Load, MainChoices, Next, Out, StepMarks, Title, date, dayOf, screenOn, stillCurrent, useKept, useQuiet, type PastChat, type Preferences, type View, type ViewContext } from "./parts";
 import s from "./public-alet.module.css";
 import { looksLikeSecret } from "./secret-screen";
 import { smallTalk } from "./small-talk";
@@ -14,6 +14,51 @@ import { t } from "./text";
 
 /** Whether the browser asks for English at all. Read here, sent nowhere. */
 const readsEnglish = () => navigator.languages.some((l) => l.toLowerCase().startsWith("en"));
+
+function ChatList({ ctx, chats, labelledBy }: { ctx: ViewContext; chats: PastChat[]; labelledBy: string }) {
+  return (
+    <ul className={s.cards} aria-labelledby={labelledBy} data-chats>
+      {chats.map((chat) => (
+        <Card
+          key={chat.id}
+          title={chat.title}
+          text={t.menu.time(dayOf(chat.at) === t.today ? new Date(chat.at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }) : dayOf(chat.at), chat.questions)}
+          onClick={() => ctx.openChat(chat.id)}
+        />
+      ))}
+    </ul>
+  );
+}
+
+function Menu({ ctx }: { ctx: ViewContext }) {
+  const { chats, chatTitle } = ctx;
+  return (
+    <>
+      <Title>{t.menu.open}</Title>
+      <button type="button" className={`${s.button} ${s.primary}`} onClick={ctx.newChat}>
+        {t.menu.new}
+      </button>
+      <h4 id="alet-history">{t.menu.history}</h4>
+      {chatTitle && (
+        <ul className={s.cards}>
+          <Card over={t.menu.current} title={chatTitle} onClick={ctx.back} />
+        </ul>
+      )}
+      {chats.length > 0 && <ChatList ctx={ctx} chats={chats} labelledBy="alet-history" />}
+      {!chatTitle && chats.length === 0 && <p>{t.menu.none}</p>}
+      <p className={s.strip}>{t.menu.note}</p>
+      <h4>{t.menu.more}</h4>
+      <div>
+        <Next onClick={() => ctx.go({ name: "settings" })}>{t.display.title}</Next>
+        <Next onClick={() => ctx.go({ name: "privacy" })}>{t.welcome.privacy}</Next>
+        <Next onClick={() => ctx.go({ name: "clear" })}>{t.privacy.clear}</Next>
+      </div>
+    </>
+  );
+}
+
+/** How many earlier conversations a new one shows; the menu has them all. */
+const RECENT = 3;
 
 function Welcome({ ctx }: { ctx: ViewContext }) {
   return (
@@ -36,9 +81,19 @@ function Welcome({ ctx }: { ctx: ViewContext }) {
           </Next>
         ))}
       </div>
+      {ctx.chats.length > 0 && (
+        <>
+          <h4 id="alet-earlier">{t.menu.earlier}</h4>
+          <ChatList ctx={ctx} chats={ctx.chats.slice(0, RECENT)} labelledBy="alet-earlier" />
+          {ctx.chats.length > RECENT && <Next onClick={() => ctx.go({ name: "menu" })}>{t.menu.all}</Next>}
+        </>
+      )}
     </>
   );
 }
+
+/** As many as the API takes. */
+const MAX_WORDS = 200;
 
 /** Searches the guides themselves. Without AI the box at the foot does this. */
 function Find({ ctx }: { ctx: ViewContext }) {
@@ -53,7 +108,7 @@ function Find({ ctx }: { ctx: ViewContext }) {
       onSubmit={(event) => {
         event.preventDefault();
         const query = words.replace(/\s+/g, " ").trim();
-        const wrong = query.length < 2 ? t.composer.tooShort : looksLikeSecret(words) ? t.composer.secret : "";
+        const wrong = query.length < 2 ? t.composer.tooShort : looksLikeSecret(words) ? t.composer.secret : query.length > MAX_WORDS ? t.composer.tooLong(MAX_WORDS) : "";
         setProblem(wrong);
         if (wrong) input.current?.focus();
         else ctx.go({ name: "results", query });
@@ -70,7 +125,6 @@ function Find({ ctx }: { ctx: ViewContext }) {
           enterKeyHint="search"
           autoComplete="off"
           dir="auto"
-          maxLength={200}
           placeholder={t.composer.placeholder}
           value={words}
           onChange={(e) => {
@@ -146,12 +200,7 @@ function Topics({ ctx }: { ctx: ViewContext }) {
               </button>
             )}
             <p className={s.strip}>{t.topics.note}</p>
-            <p className={s.muted}>
-              {t.topics.lost}{" "}
-              <button type="button" className={s.link} onClick={() => ctx.go({ name: "contact" })}>
-                {t.contact.title}
-              </button>
-            </p>
+            <Lost ctx={ctx} />
           </>
         ) : (
           <>
@@ -162,6 +211,18 @@ function Topics({ ctx }: { ctx: ViewContext }) {
         )
       }
     </Load>
+  );
+}
+
+/** The way on from a list that did not have it. */
+function Lost({ ctx }: { ctx: ViewContext }) {
+  return (
+    <p className={s.muted}>
+      {t.topics.lost}{" "}
+      <button type="button" className={s.link} onClick={() => ctx.go({ name: "contact" })}>
+        {t.contact.title}
+      </button>
+    </p>
   );
 }
 
@@ -179,19 +240,32 @@ function TopicView({ ctx, id, label }: { ctx: ViewContext; id: string; label: st
       {({ guides }) => (
         <>
           <Title>{label}</Title>
-          {guides.length ? <GuideList guides={guides} ctx={ctx} /> : <NoMatch ctx={ctx} />}
+          {guides.length ? (
+            <>
+              <GuideList guides={guides} ctx={ctx} />
+              <p className={s.muted}>{t.topics.private}</p>
+              <Lost ctx={ctx} />
+            </>
+          ) : (
+            <NoMatch ctx={ctx} />
+          )}
         </>
       )}
     </Load>
   );
 }
 
-function NoMatch({ ctx, question }: { ctx: ViewContext; question?: string }) {
+function NoMatch({ ctx, question, widen }: { ctx: ViewContext; question?: string; /** Looks in every topic, when only one was searched. */ widen?: () => void }) {
   return (
     <>
       <p>{t.results.noneText}</p>
       <div className={s.row}>
-        <button type="button" className={`${s.button} ${s.primary}`} onClick={() => ctx.go({ name: "topics" })}>
+        {widen && (
+          <button type="button" className={`${s.button} ${s.primary}`} onClick={widen}>
+            {t.results.everywhere}
+          </button>
+        )}
+        <button type="button" className={`${s.button} ${widen ? "" : s.primary}`} onClick={() => ctx.go({ name: "topics" })}>
           {t.browse}
         </button>
         <AskTeam ctx={ctx} message={question} label={question ? t.answer.team : undefined} />
@@ -214,12 +288,12 @@ function Results({ ctx, query }: { ctx: ViewContext; query: string }) {
       {(found || topic) && ctx.config.topics.length > 1 && (
         <Choice id="alet-topic" label={t.results.topic} value={topic} onChange={setTopic} options={ctx.config.topics} empty={t.results.allTopics} />
       )}
-      <ResultList key={topic} ctx={ctx} query={query} topic={topic} onFound={() => setFound(true)} />
+      <ResultList key={topic} ctx={ctx} query={query} topic={topic} onFound={() => setFound(true)} widen={topic ? () => setTopic("") : undefined} />
     </>
   );
 }
 
-function ResultList({ ctx, query, topic, onFound }: { ctx: ViewContext; query: string; topic: string; onFound: () => void }) {
+function ResultList({ ctx, query, topic, onFound, widen }: { ctx: ViewContext; query: string; topic: string; onFound: () => void; widen?: () => void }) {
   type Found = { guides: GuideSummary[]; page: number; hasMore: boolean; corrected: string | null; route: AnswerRoute | null; incident: boolean };
   const id = `results:${query}:${topic}`;
   const list = useRef<HTMLDivElement>(null);
@@ -268,6 +342,7 @@ function ResultList({ ctx, query, topic, onFound }: { ctx: ViewContext; query: s
       load={async (signal) => {
         const first = await aletApi.search(query, 1, topic, signal);
         if (first.results.length) onFound();
+        else used("search_none");
         return { guides: first.results, page: 1, hasMore: first.hasMore, corrected: first.corrected ?? null, route: first.route ?? null, incident: first.incident ?? false };
       }}
       done={({ guides }) => (guides.length ? t.count.matches(guides.length) : t.results.none)
@@ -292,9 +367,11 @@ function ResultList({ ctx, query, topic, onFound }: { ctx: ViewContext; query: s
                   </button>
                 )}
                 {failed && <p className={s.problem}>{t.results.moreFailed}</p>}
+                <p className={s.muted}>{t.topics.private}</p>
+                <Lost ctx={ctx} />
               </>
             ) : (
-              <NoMatch ctx={ctx} question={query} />
+              <NoMatch ctx={ctx} question={query} widen={widen} />
             )}
           </>
         );
@@ -312,9 +389,9 @@ function Source({ article }: { article: Article }) {
   );
 }
 
-function Body({ article, ctx, marks }: { article: Article; ctx: ViewContext; marks?: boolean }) {
+function Body({ article, ctx, marks, doubt }: { article: Article; ctx: ViewContext; marks?: boolean; /** Not confirmed just now, so its buttons are put away. */ doubt?: boolean }) {
   // No sign-in button where there is no sign-in to offer.
-  const links = article.links.filter((link) => link.key !== "sign_in" || ctx.config.links.signIn);
+  const links = doubt ? [] : article.links.filter((link) => link.key !== "sign_in" || ctx.config.links.signIn);
   return (
     <>
       {article.warning && (
@@ -362,14 +439,17 @@ function Guide({ ctx, id, marks, problem }: { ctx: ViewContext; id: string; mark
     // Not kept: a guide is asked for again each time, so one withdrawn while
     // the chat is open is never shown from memory.
     <Load ctx={ctx} id={`guide:${id}`} onReturn="keep" waiting={t.guide.loading} load={(signal) => aletApi.article(id, signal)} done={(a) => t.guide.opened(a.title)}>
-      {(article) => (
+      {(article, doubt) => (
         <>
           <TopicPath ctx={ctx} topic={article.topic} />
           <Title>{article.title}</Title>
           {article.incident && <IncidentNote ctx={ctx} />}
+          {marks && <p className={s.strip}>{t.problems.only}</p>}
+          {problem && <AboutProblem ctx={ctx} problem={problem} />}
           {problem && problem !== "authentication" && <ProviderCheck ctx={ctx} problem={problem} />}
+          {article.notConfirmed && <p className={s.warning} data-not-confirmed>{t.guide.notConfirmed}</p>}
           {article.setupOff && <p className={s.warning}>{t.guide.setupOff}</p>}
-          <Body article={article} ctx={ctx} marks={marks} />
+          <Body article={article} ctx={ctx} marks={marks} doubt={doubt} />
           {marks && <Outcome ctx={ctx} problem={problem} />}
           <div className={s.row}>
             {ctx.config.aiAnswers && (
@@ -378,6 +458,11 @@ function Guide({ ctx, id, marks, problem }: { ctx: ViewContext; id: string; mark
               </button>
             )}
             {!marks && <AskTeam ctx={ctx} message={t.guide.teamMessage(article.title)} label={t.guide.team} />}
+            {problem && (
+              <button type="button" className={s.button} onClick={() => ctx.go({ name: "problems" })}>
+                {t.problems.another}
+              </button>
+            )}
           </div>
           <Source article={article} />
           <Rating ctx={ctx} subject={{ type: "guide", key: article.key, version: article.version }} />
@@ -397,9 +482,44 @@ function TopicPath({ ctx, topic }: { ctx: ViewContext; topic: string }) {
   );
 }
 
+/** Names the problem, and asks the one thing that tells two causes apart. */
+function AboutProblem({ ctx, problem }: { ctx: ViewContext; problem: string }) {
+  const title = useQuiet((signal) => aletApi.problems(signal))?.routes.find((r) => r.id === problem)?.title;
+  const [chosen, setChosen] = useKept(ctx, `problem:${problem}`, "");
+  const asked = t.problems.ask[problem];
+  const text = asked?.options.find((o) => o.label === chosen)?.text;
+  return (
+    <>
+      {title && <p data-problem-title>{t.problems.yours(title)}</p>}
+      {asked && (
+        <div className={`${s.block} ${s.stack}`} data-problem-question>
+          <Choice
+            id="alet-problem-question"
+            label={asked.label}
+            value={chosen}
+            onChange={(next) => {
+              setChosen(next);
+              const now = asked.options.find((o) => o.label === next);
+              if (now) ctx.announce(now.text);
+            }}
+            options={asked.options.map((o) => ({ id: o.label, label: o.label }))}
+            empty={t.problems.notSure}
+          />
+          {text && <p>{text}</p>}
+        </div>
+      )}
+    </>
+  );
+}
+
+/** Choices beside the providers: the mailbox is our own, or nobody knows. */
+const HERE = "here";
+const UNSURE = "unsure";
+
 /** What is published for the visitor's provider. The steps show either way. */
 function ProviderCheck({ ctx, problem }: { ctx: ViewContext; problem: string }) {
   const [provider, setProvider] = useKept(ctx, "moving:provider", "");
+  const [other, setOther] = useState("");
   const providers = useQuiet((signal) => aletApi.problems(signal))?.providers;
   if (!providers) return null;
   const chosen = providers.find((p) => p.provider === provider);
@@ -408,15 +528,20 @@ function ProviderCheck({ ctx, problem }: { ctx: ViewContext; problem: string }) 
       <Choice
         id="alet-problem-provider"
         label={problem === "sending" ? t.problems.providerSend : problem === "receiving" ? t.problems.providerReceive : t.problems.provider}
-        value={provider}
+        value={other || provider}
         onChange={(next) => {
-          setProvider(next);
+          const own = next === HERE || next === UNSURE;
+          setOther(own ? next : "");
+          // Kept for the other screens only when it is a provider.
+          setProvider(own ? "" : next);
+          if (own) ctx.announce(next === HERE ? t.problems.hereText : t.problems.notSureText);
           const now = providers.find((p) => p.provider === next);
           if (now) ctx.announce(now.state === "NOT_VERIFIED" ? t.problems.providerNone : t.moving.states[now.state]);
         }}
-        options={providers.map((p) => ({ id: p.provider, label: p.label ?? p.provider }))}
+        options={[...(problem === "connecting" ? [] : [{ id: HERE, label: t.problems.here }]), ...providers.map((p) => ({ id: p.provider, label: p.label ?? p.provider })), { id: UNSURE, label: t.problems.notSure }]}
         empty={t.moving.chooseProvider}
       />
+      {other && <p>{other === HERE ? t.problems.hereText : t.problems.notSureText}</p>}
       {chosen && (
         <>
           <p>{chosen.state === "NOT_VERIFIED" ? t.problems.providerNone : t.moving.states[chosen.state]}</p>
@@ -449,10 +574,12 @@ function Outcome({ ctx, problem }: { ctx: ViewContext; problem?: string }) {
       <h4>{t.problems.outcome}</h4>
       {solved === null ? (
         <div className={s.row}>
-          <button type="button" className={s.button} onClick={() => setSolved(true)}>
+          <button type="button" className={s.button} onClick={() => { used("problem_solved"); setSolved(true); }}>
             {t.problems.yes}
           </button>
-          <AskTeam ctx={ctx} category={problem && CATEGORY[problem]} label={t.problems.no} />
+          <span onClickCapture={() => used("problem_escalated")}>
+            <AskTeam ctx={ctx} category={problem && CATEGORY[problem]} label={t.problems.no} />
+          </span>
         </div>
       ) : (
         <p ref={said} tabIndex={-1} className={s.load}>
@@ -472,7 +599,7 @@ function Start({ ctx }: { ctx: ViewContext }) {
           <p className={s.muted}>{t.start.text}</p>
           <ul className={s.cards}>
             {routes.map((r, i) => (
-              <Card key={r.id} number={i + 1} title={r.title} text={r.description} onClick={() => ctx.go({ name: "route", id: r.id })} />
+              <Card key={r.id} number={i + 1} title={r.title} text={r.description} note={r.action ? undefined : t.start.notNow} onClick={() => ctx.go({ name: "route", id: r.id })} />
             ))}
           </ul>
           <p className={s.strip}>{t.start.only}</p>
@@ -486,8 +613,10 @@ function Start({ ctx }: { ctx: ViewContext }) {
 function RouteView({ ctx, id }: { ctx: ViewContext; id: string }) {
   return (
     <Load ctx={ctx} id={`route:${id}`} onReturn="keep" waiting={t.start.loading} load={(signal) => aletApi.onboarding(signal)} done={({ routes }) => routes.find((r) => r.id === id)?.title ?? t.start.ready}>
-      {({ routes }) => {
-        const r = routes.find((x) => x.id === id);
+      {({ routes }, doubt) => {
+        const found = routes.find((x) => x.id === id);
+        // Not confirmed just now: it may have been switched off.
+        const r = found && doubt ? { ...found, action: null } : found;
         if (!r) return <NoMatch ctx={ctx} />;
         return (
           <section className={s.stack} data-route={r.id}>
@@ -501,11 +630,11 @@ function RouteView({ ctx, id }: { ctx: ViewContext; id: string }) {
                 </p>
               )}
             </div>
-            {r.guideKey && <Before guide={r.guideKey} />}
+            {r.guideKey && <Before ctx={ctx} guide={r.guideKey} />}
             {r.action && <Out link={r.action} primary />}
             <div className={s.row}>
               {r.guideKey && (
-                <button type="button" className={s.button} onClick={() => ctx.go({ name: "guide", key: r.guideKey! })}>
+                <button type="button" className={`${s.button} ${r.action ? "" : s.primary}`} onClick={() => ctx.go({ name: "guide", key: r.guideKey! })}>
                   {t.start.read}
                   <span className={s.sr}>: {r.title}</span>
                 </button>
@@ -518,6 +647,7 @@ function RouteView({ ctx, id }: { ctx: ViewContext; id: string }) {
               {!r.action && <AskTeam ctx={ctx} />}
             </div>
             {r.action && <p className={s.muted}>{t.start.leaving}</p>}
+            <p className={s.warning}>{t.start.never}</p>
           </section>
         );
       }}
@@ -526,9 +656,10 @@ function RouteView({ ctx, id }: { ctx: ViewContext; id: string }) {
 }
 
 /** The published steps, if they can be had; the full guide is a press away. */
-function Before({ guide }: { guide: string }) {
-  const steps = useQuiet((signal) => aletApi.article(guide, signal))?.steps ?? [];
-  if (steps.length === 0) return null;
+function Before({ ctx, guide }: { ctx: ViewContext; guide: string }) {
+  const article = useQuiet((signal) => aletApi.article(guide, signal));
+  const steps = article?.steps ?? [];
+  if (!article || steps.length === 0) return null;
   return (
     <>
       <h4 className={s.eyebrow}>{t.start.before}</h4>
@@ -537,6 +668,14 @@ function Before({ guide }: { guide: string }) {
           <li key={step}>{step}</li>
         ))}
       </ol>
+      {article.warning && (
+        <p className={s.warning}>
+          <strong>{t.important}</strong>
+          {article.warning}
+        </p>
+      )}
+      <Source article={article} />
+      <Rating ctx={ctx} subject={{ type: "guide", key: article.key, version: article.version }} />
     </>
   );
 }
@@ -572,51 +711,69 @@ function Statement({ ctx, claim: c, target }: { ctx: ViewContext; claim: Article
   );
 }
 
-function Trust({ ctx, go }: { ctx: ViewContext; go?: string }) {
+function Trust({ ctx, go, topicId }: { ctx: ViewContext; go?: string; topicId?: string }) {
   const { privacy, support } = ctx.config.links;
+  const [picked, setPicked] = useState(topicId);
   return (
-    <Load ctx={ctx} id="trust" waiting={t.trust.loading} load={(signal) => aletApi.claims(signal)} done={() => t.trust.ready}>
-      {({ topics }) => (
-        <>
-          <Title>{t.trust.title}</Title>
-          <p>{t.trust.text}</p>
-          {topics.map((topic) => (
-            <section key={topic.id} className={`${s.block} ${s.stack}`} data-claim-topic={topic.id}>
-              <h4>{topic.label}</h4>
-              {topic.claims.length === 0 ? (
-                <p>{topic.status === "WITHDRAWN" ? t.trust.withdrawn : t.trust.unverified}</p>
-              ) : (
-                topic.claims.map((c) => (
-                  <Statement key={c.key} ctx={ctx} claim={c} target={c.key === go} />
-                ))
-              )}
+    <Load ctx={ctx} id="trust" onReturn="keep" waiting={t.trust.loading} load={(signal) => aletApi.claims(signal)} done={() => t.trust.ready}>
+      {({ topics }) => {
+        const topic = topics.find((x) => (picked ? x.id === picked : x.claims.some((c) => c.key === go))) ?? topics[0];
+        return (
+          <>
+            <Title>{t.trust.title}</Title>
+            <p>{t.trust.text}</p>
+            <h4 className={s.eyebrow} id="alet-security-topic">
+              {t.trust.choose}
+            </h4>
+            <div className={s.chips} role="group" aria-labelledby="alet-security-topic">
+              {topics.map((x) => (
+                <button key={x.id} type="button" className={s.toggle} aria-pressed={x === topic} onClick={() => { setPicked(x.id); ctx.announce(`${x.label}: ${t.trust.status[x.status]}`); }}>
+                  {x.label}
+                </button>
+              ))}
+            </div>
+            {topic && (
+              <section key={topic.id} className={`${s.block} ${s.stack}`} data-claim-topic={topic.id}>
+                <h4>{topic.label}</h4>
+                {topic.claims.length === 0 ? (
+                  <p>{topic.status === "WITHDRAWN" ? t.trust.withdrawn : t.trust.unverified}</p>
+                ) : (
+                  topic.claims.map((c) => (
+                    <Statement key={c.key} ctx={ctx} claim={c} target={c.key === go} />
+                  ))
+                )}
+              </section>
+            )}
+            <section className={`${s.tinted} ${s.stack}`}>
+              <h4>{t.trust.evidenceTitle}</h4>
+              <p>{t.trust.evidence}</p>
+              <p className={s.muted}>{t.trust.limits}</p>
+              <div className={s.row}>
+                <FormButton ctx={ctx} kind="SECURITY" category={topic?.id} />
+                {support && <Out link={support} primary={!ctx.config.forms.some((f) => f.kind === "SECURITY")} />}
+                {privacy && <Out link={privacy} />}
+              </div>
             </section>
-          ))}
-          <p className={s.muted}>{t.trust.evidence}</p>
-          <div className={s.row}>
-            <FormButton ctx={ctx} kind="SECURITY" />
-            {privacy && <Out link={privacy} />}
-            {support && <Out link={support} />}
-          </div>
-        </>
-      )}
+          </>
+        );
+      }}
     </Load>
   );
 }
 
 /** Opens a form, where there is a team to answer it. */
-function FormButton({ ctx, kind }: { ctx: ViewContext; kind: string }) {
+function FormButton({ ctx, kind, category }: { ctx: ViewContext; kind: string; /** Chosen already, where the form has the same one. */ category?: string }) {
   const form = ctx.config.forms.find((f) => f.kind === kind);
   if (!form) return null;
   return (
-    <button type="button" className={`${s.button} ${s.primary}`} onClick={() => ctx.go({ name: "request", kind })} data-form={kind}>
+    <button type="button" className={`${s.button} ${s.primary}`} onClick={() => ctx.go({ name: "request", kind, category: form.categories.some((c) => c.id === category) ? category : undefined })} data-form={kind}>
       {form.title}
     </button>
   );
 }
 
 function Contact({ ctx }: { ctx: ViewContext }) {
-  const { sales, support } = ctx.config.links;
+  const { sales, support, contactPage } = ctx.config.links;
   const hasForm = (kind: string) => ctx.config.forms.some((f) => f.kind === kind);
   const emails = [hasForm("SUPPORT") && support, hasForm("SALES") && sales].filter((x) => !!x);
   return (
@@ -654,6 +811,7 @@ function Contact({ ctx }: { ctx: ViewContext }) {
           </div>
         </>
       )}
+      {contactPage && <Out link={contactPage} />}
       <p className={s.muted}>{t.contact.warning}</p>
     </>
   );
@@ -661,7 +819,7 @@ function Contact({ ctx }: { ctx: ViewContext }) {
 
 /** Sales choices. Nothing here asks for or saves anything about the visitor. */
 function Sales({ ctx }: { ctx: ViewContext }) {
-  const { sales } = ctx.config.links;
+  const { sales, product } = ctx.config.links;
   const hasForm = ctx.config.forms.some((f) => f.kind === "SALES");
   const features = ctx.config.topics.find((topic) => topic.id === "features");
   return (
@@ -687,6 +845,7 @@ function Sales({ ctx }: { ctx: ViewContext }) {
       </ul>
       {hasForm && <Next onClick={() => ctx.go({ name: "request", kind: "SALES", category: "sales-question" })}>{t.sales.other}</Next>}
       {!sales && !hasForm && <p className={s.muted}>{t.contact.noSales}</p>}
+      {product && <Out link={product} />}
       <p className={s.strip}>{t.sales.note}</p>
     </>
   );
@@ -694,7 +853,7 @@ function Sales({ ctx }: { ctx: ViewContext }) {
 
 /** Straight to the way back in, with nothing to load first. */
 function Security({ ctx }: { ctx: ViewContext }) {
-  const { signIn } = ctx.config.links;
+  const { signIn, abuse } = ctx.config.links;
   const guide = useQuiet((signal) => aletApi.problems(signal))?.phishingGuideKey;
   return (
     <>
@@ -709,6 +868,7 @@ function Security({ ctx }: { ctx: ViewContext }) {
       <p>{t.security.cannot}</p>
       <AskTeam ctx={ctx} category="sign-in" />
       <Fallback ctx={ctx} />
+      {abuse && <Out link={abuse} />}
       <p className={s.warning}>{t.security.warning}</p>
       {guide && (
         <button type="button" className={s.button} onClick={() => ctx.go({ name: "guide", key: guide })}>
@@ -750,7 +910,7 @@ function Privacy({ ctx }: { ctx: ViewContext }) {
         <div className={s.stack}>
           <h4 className={s.eyebrow}>{t.privacy.uses}</h4>
           <ul className={s.can}>
-            {[...t.privacy.usesList, ...(config.aiAnswers ? [ctx.writes ? t.privacy.usesAiApp : t.privacy.usesAi] : []), ...(sends ? [t.privacy.usesForms] : [])].map((item) => (
+            {[...t.privacy.usesList, ...(config.aiAnswers ? [ctx.writes ? t.privacy.usesAiApp : t.privacy.usesAi] : []), ...(config.voice ? [`${t.privacy.usesVoice}${config.clearVoice ? "" : `. ${t.voice.browserReads.replace(/\.$/, "")}`}`] : []), ...(sends ? [t.privacy.usesForms] : []), ...(config.counts ? [t.privacy.usesCounts] : [])].map((item) => (
               <li key={item}>{item}</li>
             ))}
           </ul>
@@ -766,6 +926,28 @@ function Privacy({ ctx }: { ctx: ViewContext }) {
           {ctx.config.sessions && <p>{t.privacy.session}</p>}
         </div>
       </details>
+      <h4 id="alet-manage">{t.privacy.manage}</h4>
+      <p className={s.muted}>{t.privacy.manageText}</p>
+      <ul className={s.cards} aria-labelledby="alet-manage">
+        <Card title={t.privacy.clear} text={t.privacy.clearText} onClick={() => ctx.go({ name: "clear" })} />
+      </ul>
+      <section className={`${s.block} ${s.stack}`}>
+        <h4>{t.privacy.requests}</h4>
+        <p className={s.muted}>{t.privacy.requestsText}</p>
+        <div className={s.row}>
+          <FormButton ctx={ctx} kind="PRIVACY" />
+          {support && <Out link={support} />}
+        </div>
+      </section>
+      <p className={s.muted}>
+        {t.privacy.policy} {config.noticeVersion && t.privacy.notice(config.noticeVersion, config.noticeDate ? date(`${config.noticeDate}T12:00:00`) : null)}
+      </p>
+      <div className={s.row}>
+        <button type="button" className={`${s.button} ${s.primary}`} onClick={ctx.back}>
+          {t.privacy.back}
+        </button>
+        {privacy && <Out link={privacy} />}
+      </div>
       {published.length > 0 && (
         <section className={`${s.block} ${s.stack}`} data-published-privacy>
           <h4>{t.privacy.published}</h4>
@@ -780,24 +962,6 @@ function Privacy({ ctx }: { ctx: ViewContext }) {
           ))}
         </section>
       )}
-      <p>
-        {t.privacy.policy} {config.noticeVersion && t.privacy.notice(config.noticeVersion)}
-      </p>
-      <div className={s.row}>
-        <button type="button" className={s.button} onClick={() => ctx.go({ name: "clear" })}>
-          {t.privacy.clear}
-        </button>
-        <button type="button" className={s.button} onClick={ctx.back}>
-          {t.privacy.back}
-        </button>
-        {privacy && <Out link={privacy} />}
-      </div>
-      <h4>{t.privacy.requests}</h4>
-      <p>{t.privacy.requestsText}</p>
-      <div className={s.row}>
-        <FormButton ctx={ctx} kind="PRIVACY" />
-        {support && <Out link={support} />}
-      </div>
     </>
   );
 }
@@ -838,8 +1002,8 @@ function Settings({ ctx }: { ctx: ViewContext }) {
       <div className={s.cards}>
         {option("large", t.display.large)}
         {option("reduceMotion", t.display.motion)}
-        {option("roomy", t.display.roomy)}
         {option("quiet", t.display.quiet)}
+        {option("roomy", t.display.roomy)}
       </div>
       <div className={s.field}>
         <label htmlFor="alet-language">{t.display.language}</label>
@@ -895,7 +1059,7 @@ export function CurrentView({ view, ctx }: { view: View; ctx: ViewContext }) {
     case "plans":
       return <Plans ctx={ctx} />;
     case "trust":
-      return <Trust ctx={ctx} go={view.key} />;
+      return <Trust ctx={ctx} go={view.key} topicId={view.topic} />;
     case "contact":
       return <Contact ctx={ctx} />;
     case "sales":
@@ -904,6 +1068,8 @@ export function CurrentView({ view, ctx }: { view: View; ctx: ViewContext }) {
       return <Privacy ctx={ctx} />;
     case "clear":
       return <Clear ctx={ctx} />;
+    case "menu":
+      return <Menu ctx={ctx} />;
     case "settings":
       return <Settings ctx={ctx} />;
   }

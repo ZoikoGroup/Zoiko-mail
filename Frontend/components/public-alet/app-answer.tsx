@@ -2,7 +2,8 @@
 
 import { Fragment, useState, type ReactNode } from "react";
 import type { GuideSummary } from "./api";
-import type { Shown } from "./answer";
+import { FoundRating, type Shown } from "./answer";
+import { notEnglish } from "./asked-about";
 import { AskTeam, IncidentNote, Next, Title, type Turn, type ViewContext } from "./parts";
 import s from "./public-alet.module.css";
 import { t } from "./text";
@@ -112,7 +113,7 @@ const said = ({ text, cite }: Line, i: number) => (
     {cite !== undefined && (
       <>
         {" "}
-        <span className={s.cite}>
+        <span className={s.cite} data-unread>
           [<span className={s.sr}>{t.answer.sourceNumber(cite)}</span>
           <span aria-hidden>{cite}</span>]
         </span>
@@ -193,6 +194,19 @@ function Guides({ guides, ctx, label }: { guides: GuideSummary[]; ctx: ViewConte
   );
 }
 
+/** Alet AI is only mentioned while the guide that says what it does is published. */
+export const writingText = (guides: GuideSummary[]) => t.answer.cannotWrite(guides.some((g) => g.key === "what-alet-ai-does"));
+
+/** Said first, so that nobody thinks the steps are the email they asked for. */
+export function WritingNote({ guides }: { guides: GuideSummary[] }) {
+  return (
+    <>
+      <p>{writingText(guides)}</p>
+      <p>{t.answer.writingHow}</p>
+    </>
+  );
+}
+
 export type AppShown = Exclude<Shown, { type: "TALK" | "ROUTE" | "ANSWER" }>;
 
 export function AppAnswer({ ctx, answer, turn, name }: { ctx: ViewContext; answer: AppShown; turn: Turn; name: string }) {
@@ -205,7 +219,9 @@ export function AppAnswer({ ctx, answer, turn, name }: { ctx: ViewContext; answe
         <div className={`${s.said} ${s.stack}`}>
           <Title>{t.answer.helpTitle(name)}</Title>
           <Written text={answer.text} />
-          <p className={s.source}>{t.answer.helpNoteApp}</p>
+          <p className={s.source} data-unread>
+            {t.answer.helpNoteApp}
+          </p>
         </div>
         <div className={s.after}>
           <CopyButton text={answer.text} ctx={ctx} />
@@ -222,10 +238,18 @@ export function AppAnswer({ ctx, answer, turn, name }: { ctx: ViewContext; answe
         {answer.incident && <IncidentNote ctx={ctx} />}
         <div className={`${s.said} ${s.stack}`}>
           <Title>{t.answer.title(name)}</Title>
-          <p>{t.answer.foundApp(title)}</p>
+          {answer.writing ? <WritingNote guides={answer.guides} /> : <p>{t.answer.foundApp(title)}</p>}
           <Lines lines={linesFound(answer.reply)} />
         </div>
-        <Guides guides={answer.guides.slice(0, 1)} ctx={ctx} label={t.answer.more} />
+        {answer.writing && window.location.pathname.startsWith("/mail") && (
+          <div className={s.row}>
+            <a className={`${s.button} ${s.primary}`} href="/mail/alet">
+              {t.answer.openAlet}
+            </a>
+          </div>
+        )}
+        <Guides guides={answer.guides.slice(0, answer.writing ? 2 : 1)} ctx={ctx} label={t.answer.more} />
+        <FoundRating ctx={ctx} answer={answer} />
       </div>
     );
   }
@@ -237,6 +261,7 @@ export function AppAnswer({ ctx, answer, turn, name }: { ctx: ViewContext; answe
         <Title>{t.answer.title(name)}</Title>
         <p>{unsure ? t.answer.unverifiedApp : t.answer.clarify(answer.guides.map((g) => g.title))}</p>
         {answer.guides.length === 0 && <p>{t.answer.which}</p>}
+        {notEnglish(question) && <p data-language>{t.answer.english}</p>}
       </div>
       {answer.incident && <IncidentNote ctx={ctx} />}
       <Guides guides={answer.guides.slice(0, unsure ? 2 : 3)} ctx={ctx} label={t.answer.relatedApp} />

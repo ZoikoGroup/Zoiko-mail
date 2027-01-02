@@ -3,7 +3,7 @@ const bearer = [{ bearerAuth: [] }];
 const ok = (description: string) => ({ description });
 
 export const openApiDocument = {
-  openapi: "3.0.3",
+  openapi: "3.1.0",
   info: {
     title: "Zoiko Mail API",
     version: "1.0.0",
@@ -521,12 +521,12 @@ export const openApiDocument = {
         requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["domainName"], properties: {
           domainName: { type: "string", example: "acme.com" },
           dnsProvider: { type: "string", enum: ["MANUAL", "CLOUDFLARE", "GODADDY"] },
-          dnsCredentialId: { type: "string", format: "uuid", nullable: true },
+          dnsCredentialId: { type: ["string", "null"], format: "uuid" },
           receivingEnabled: { type: "boolean" },
           replaceExistingMx: { type: "boolean" },
           autoActivateSending: { type: "boolean" },
           dmarcPolicy: { type: "string", enum: ["NONE", "QUARANTINE", "REJECT"] },
-          dmarcReportEmail: { type: "string", format: "email", nullable: true },
+          dmarcReportEmail: { type: ["string", "null"], format: "email" },
         } } } } },
         responses: { "201": ok("Domain and its DNS records created"), "400": { $ref: "#/components/responses/ValidationError" }, "409": { $ref: "#/components/responses/Conflict" } },
       },
@@ -1196,7 +1196,7 @@ export const openApiDocument = {
             "multipart/form-data": {
               schema: {
                 type: "object", required: ["file"],
-                properties: { file: { type: "string", format: "binary" } },
+                properties: { file: { type: "string", contentMediaType: "application/octet-stream" } },
               },
             },
           },
@@ -1628,7 +1628,7 @@ export const openApiDocument = {
                 type: "object", minProperties: 1,
                 properties: {
                   storageLimit: { type: "integer", minimum: 1048576, maximum: 1099511627776, description: "Bytes." },
-                  customWarmupCap: { type: "integer", minimum: 1, maximum: 100000, nullable: true },
+                  customWarmupCap: { type: ["integer", "null"], minimum: 1, maximum: 100000 },
                   aiEnabled: { type: "boolean" },
                 },
               },
@@ -1734,8 +1734,8 @@ export const openApiDocument = {
       post: { tags: ["Mail"], summary: "Create a reply draft in the existing thread", security: bearer, requestBody: jsonBody({
         type: "object",
         properties: {
-          textBody: { type: "string", nullable: true },
-          htmlBody: { type: "string", nullable: true },
+          textBody: { type: ["string", "null"] },
+          htmlBody: { type: ["string", "null"] },
           sendAsMailboxId: {
             type: "string", format: "uuid",
             description:
@@ -1748,8 +1748,8 @@ export const openApiDocument = {
       post: { tags: ["Mail"], summary: "Create a reply-all draft without BCC disclosure", security: bearer, requestBody: jsonBody({
         type: "object",
         properties: {
-          textBody: { type: "string", nullable: true },
-          htmlBody: { type: "string", nullable: true },
+          textBody: { type: ["string", "null"] },
+          htmlBody: { type: ["string", "null"] },
           sendAsMailboxId: {
             type: "string", format: "uuid",
             description:
@@ -1772,8 +1772,8 @@ export const openApiDocument = {
                 bcc: { type: "array", maxItems: 100, items: { type: "string", format: "email" } },
               },
             },
-            textBody: { type: "string", nullable: true },
-            htmlBody: { type: "string", nullable: true },
+            textBody: { type: ["string", "null"] },
+            htmlBody: { type: ["string", "null"] },
             sendAsMailboxId: {
               type: "string", format: "uuid",
               description: "Forward from a shared mailbox, on the same terms as a reply.",
@@ -1852,7 +1852,17 @@ export const openApiDocument = {
       get: { tags: ["Public Alet"], summary: "What is published about connecting, moving and hosting, by provider", operationId: "publicAletMoving", responses: { "200": ok("Returned. NOT_VERIFIED where nothing is approved"), "429": ok("Too many requests"), "503": ok("Switched off or unavailable") } },
     },
     "/api/v1/public/alet/answers": {
-      post: { tags: ["Public Alet"], summary: "Ask a question and get an AI answer checked against published sources", operationId: "publicAletAnswer", parameters: [{ name: "X-Alet-Session", in: "header", required: true, schema: { type: "string" } }], requestBody: jsonBody({ type: "object", additionalProperties: false, required: ["question"], properties: { question: { type: "string", minLength: 2, maxLength: 2000 }, earlier: { type: "string", nullable: true, maxLength: 2000, description: "The question before this one, for a follow-up. Not stored" }, helper: { type: "boolean", description: "Also help with writing and everyday questions. Sent by the mail app" }, draft: { type: "string", nullable: true, maxLength: 4000, description: "The last HELP reply, so that it can be changed. Not stored" }, guide: { type: "object", nullable: true, description: "Answer from this guide only", properties: { key: { type: "string" }, version: { type: "integer" } } } } }), responses: { "200": ok("ANSWER, CLARIFY, ROUTE, UNVERIFIED or HELP"), "400": { $ref: "#/components/responses/ValidationError" }, "401": ok("GUEST_SESSION_ENDED"), "429": ok("Too many requests"), "503": ok("Switched off or unavailable") } },
+      post: { tags: ["Public Alet"], summary: "Ask a question and get an AI answer checked against published sources", operationId: "publicAletAnswer", parameters: [{ name: "X-Alet-Session", in: "header", required: true, schema: { type: "string" } }], requestBody: jsonBody({ type: "object", additionalProperties: false, required: ["question"], properties: { question: { type: "string", minLength: 2, maxLength: 2000 }, earlier: { type: ["string", "null"], maxLength: 2000, description: "The question before this one, for a follow-up. Not stored" }, helper: { type: "boolean", description: "Also help with writing and everyday questions. Sent by the mail app" }, draft: { type: ["string", "null"], maxLength: 4000, description: "The last HELP reply, so that it can be changed. Not stored" }, guide: { type: ["object", "null"], description: "Answer from this guide only", properties: { key: { type: "string" }, version: { type: "integer" } } } } }), responses: { "200": ok("ANSWER (with `also`, a screen for the other half of a two-part question), CLARIFY, ROUTE, UNVERIFIED (with `outside` when it is not about Zoiko Mail, or `writing` when it asked for the text of an email) or HELP"), "400": { $ref: "#/components/responses/ValidationError" }, "401": ok("GUEST_SESSION_ENDED"), "429": ok("Too many requests"), "503": ok("Switched off or unavailable") } },
+    },
+    "/api/v1/public/alet/answers/by-key/{key}": {
+      get: { tags: ["Public Alet"], summary: "What became of a question whose answer never arrived", operationId: "publicAletAnswerOutcome", parameters: [{ name: "key", in: "path", required: true, schema: { type: "string", format: "uuid" } }, { name: "X-Alet-Session", in: "header", required: true, schema: { type: "string" } }], responses: { "200": ok("RUNNING, NOT_RECEIVED, or DONE with the answer. Known for five minutes"), "400": { $ref: "#/components/responses/ValidationError" }, "401": ok("GUEST_SESSION_ENDED"), "429": ok("Too many requests") } },
+      delete: { tags: ["Public Alet"], summary: "Stop writing an answer nobody is waiting for", operationId: "publicAletAnswerStop", parameters: [{ name: "key", in: "path", required: true, schema: { type: "string", format: "uuid" } }, { name: "X-Alet-Session", in: "header", required: true, schema: { type: "string" } }], responses: { "200": ok("Stopped, if it was still being written"), "400": { $ref: "#/components/responses/ValidationError" }, "429": ok("Too many requests") } },
+    },
+    "/api/v1/public/alet/usage": {
+      post: { tags: ["Public Alet"], summary: "Add one to a daily total of use. Accepts only names from a fixed list", operationId: "publicAletUsage", requestBody: jsonBody({ type: "object", additionalProperties: false, required: ["event"], properties: { event: { type: "string", description: "Such as widget_open or answer_grounded" } } }), responses: { "204": ok("Counted, or ignored while counting is off"), "400": { $ref: "#/components/responses/ValidationError" }, "429": ok("Too many requests") } },
+    },
+    "/api/v1/public/alet/speech": {
+      post: { tags: ["Public Alet"], summary: "Read one sentence of an answer aloud", operationId: "publicAletSpeech", requestBody: jsonBody({ type: "object", additionalProperties: false, required: ["text"], properties: { text: { type: "string", maxLength: 400, description: "Left empty, the voice only gets ready. Not stored" } } }), responses: { "200": { description: "The sound", content: { "audio/wav": { schema: { type: "string", format: "binary" } } } }, "204": ok("Getting ready"), "400": { $ref: "#/components/responses/ValidationError" }, "429": ok("Too many requests"), "503": ok("Switched off or unavailable. The browser's own voice can be used") } },
     },
     "/api/v1/public/alet/requests/preview": {
       post: { tags: ["Public Alet"], summary: "Check a request and show exactly what would be sent. Saves nothing", operationId: "publicAletRequestPreview", parameters: [{ name: "X-Alet-Session", in: "header", required: true, schema: { type: "string" } }], requestBody: jsonBody({ type: "object", required: ["kind", "category", "email"], properties: { kind: { type: "string", enum: ["SUPPORT", "SECURITY", "SALES", "PRIVACY"] }, category: { type: "string" }, email: { type: "string", format: "email" }, name: { type: "string" }, organization: { type: "string" }, teamSize: { type: "string" }, message: { type: "string", maxLength: 2000 } } }), responses: { "200": ok("Details, recipient and a review token"), "400": { $ref: "#/components/responses/ValidationError" }, "401": ok("GUEST_SESSION_ENDED"), "409": ok("The form is off, has changed since it was reviewed, or the key was used for something else"), "429": ok("Too many requests"), "503": ok("Switched off or unavailable") } },
@@ -1861,7 +1871,7 @@ export const openApiDocument = {
       post: { tags: ["Public Alet"], summary: "Send a reviewed request", operationId: "publicAletRequest", parameters: [{ name: "X-Alet-Session", in: "header", required: true, schema: { type: "string" } }, { name: "Idempotency-Key", in: "header", required: true, description: "A UUID, reused for every retry", schema: { type: "string", format: "uuid" } }], requestBody: jsonBody({ type: "object", required: ["request", "reviewToken", "consent", "marketingOptIn"], properties: { request: { type: "object", required: ["kind", "category", "email"], properties: { kind: { type: "string", enum: ["SUPPORT", "SECURITY", "SALES", "PRIVACY"] }, category: { type: "string" }, email: { type: "string", format: "email" }, name: { type: "string" }, organization: { type: "string" }, teamSize: { type: "string" }, message: { type: "string", maxLength: 2000 } } }, reviewToken: { type: "string" }, consent: { type: "boolean", enum: [true] }, marketingOptIn: { type: "boolean" } } }), responses: { "201": ok("Saved, with its reference"), "400": { $ref: "#/components/responses/ValidationError" }, "401": ok("GUEST_SESSION_ENDED"), "409": ok("The form is off, has changed since it was reviewed, or the key was used for something else"), "429": ok("Too many requests"), "503": ok("Switched off or unavailable") } },
     },
     "/api/v1/public/alet/requests/by-key/{key}": {
-      get: { tags: ["Public Alet"], summary: "Whether a request from this session was saved", operationId: "publicAletRequestOutcome", parameters: [{ name: "key", in: "path", required: true, schema: { type: "string", format: "uuid" } }, { name: "X-Alet-Session", in: "header", required: true, schema: { type: "string" } }], responses: { "200": ok("saved, and the reference if so"), "400": { $ref: "#/components/responses/ValidationError" }, "401": ok("GUEST_SESSION_ENDED"), "429": ok("Too many requests"), "503": ok("Switched off or unavailable") } },
+      get: { tags: ["Public Alet"], summary: "Whether a request from this session was saved", operationId: "publicAletRequestOutcome", parameters: [{ name: "key", in: "path", required: true, schema: { type: "string", format: "uuid" } }, { name: "X-Alet-Session", in: "header", required: true, schema: { type: "string" } }], responses: { "200": ok("saved, and the reference and progress if so"), "400": { $ref: "#/components/responses/ValidationError" }, "401": ok("GUEST_SESSION_ENDED"), "429": ok("Too many requests"), "503": ok("Switched off or unavailable") } },
     },
     "/api/v1/public/alet/reports": {
       post: { tags: ["Public Alet"], summary: "Report a problem with a guide or answer", operationId: "publicAletReport", parameters: [{ name: "X-Alet-Session", in: "header", required: true, schema: { type: "string" } }, { name: "Idempotency-Key", in: "header", required: true, description: "A UUID, reused for every retry", schema: { type: "string", format: "uuid" } }], requestBody: jsonBody({ type: "object", required: ["subject", "category", "reportVersion"], properties: { reportVersion: { type: "string", description: "From /config" }, subject: { type: "object", required: ["type"], properties: { type: { type: "string", enum: ["guide", "answer"] }, key: { type: "string" }, version: { type: "integer" }, ref: { type: "string" } } }, category: { type: "string" }, note: { type: "string", maxLength: 1000 }, excerpt: { type: "object", properties: { question: { type: "string" }, answer: { type: "string" } } } } }), responses: { "201": ok("Saved, with its reference"), "400": { $ref: "#/components/responses/ValidationError" }, "401": ok("GUEST_SESSION_ENDED"), "404": ok("Not an answer given to this session"), "409": ok("The form is off, has changed since it was reviewed, or the key was used for something else"), "429": ok("Too many requests"), "503": ok("Switched off or unavailable") } },
@@ -1874,7 +1884,7 @@ export const openApiDocument = {
     },
     "/api/v1/support/platform/public-alet/submissions/{submissionId}": {
       get: { tags: ["Public Alet"], summary: "Read one request; recorded in the change history", operationId: "staffAletSubmissionOpen", security: bearer, parameters: [{ name: "submissionId", in: "path", required: true, schema: { type: "string", format: "uuid" } }], responses: { "200": ok("Returned"), "404": ok("Not found, or restricted") } },
-      put: { tags: ["Public Alet"], summary: "Move a request on, or close it with an outcome", operationId: "staffAletSubmissionUpdate", security: bearer, parameters: [{ name: "submissionId", in: "path", required: true, schema: { type: "string", format: "uuid" } }], requestBody: jsonBody({ type: "object", required: ["status"], properties: { status: { type: "string", enum: ["NEW", "IN_PROGRESS", "CLOSED"] }, outcome: { type: "string" } } }), responses: { "200": ok("Updated"), "400": { $ref: "#/components/responses/ValidationError" }, "404": ok("Not found, or restricted") } },
+      put: { tags: ["Public Alet"], summary: "Move a request on, or close it with an outcome", operationId: "staffAletSubmissionUpdate", security: bearer, parameters: [{ name: "submissionId", in: "path", required: true, schema: { type: "string", format: "uuid" } }], requestBody: jsonBody({ type: "object", required: ["status"], properties: { status: { type: "string", enum: ["NEW", "IN_PROGRESS", "CLOSED"] }, outcome: { type: "string" }, result: { type: "string", enum: ["FIXED", "ANSWERED", "NO_CHANGE", "DUPLICATE", "INVALID"], description: "Needed to close it" } } }), responses: { "200": ok("Updated"), "400": { $ref: "#/components/responses/ValidationError" }, "404": ok("Not found, or restricted") } },
     },
     "/api/v1/support/platform/public-alet/submissions/{submissionId}/delete": {
       post: { tags: ["Public Alet"], summary: "Delete one request and its details for good; super admins only", operationId: "staffAletSubmissionDelete", security: bearer, parameters: [{ name: "submissionId", in: "path", required: true, schema: { type: "string", format: "uuid" } }], requestBody: jsonBody({ type: "object", required: ["reason"], properties: { reason: { type: "string", minLength: 5, maxLength: 500 } } }), responses: { "200": ok("Deleted; the change history keeps the reference and reason"), "403": { $ref: "#/components/responses/Forbidden" }, "404": ok("Not found") } },
@@ -1886,10 +1896,10 @@ export const openApiDocument = {
       post: { tags: ["Public Alet"], summary: "Draft a new guide or claim", operationId: "staffAletCreate", security: bearer, requestBody: jsonBody({ type: "object", required: ["key", "kind", "topic", "title", "summary", "body", "evidence"], properties: { key: { type: "string" }, kind: { type: "string", enum: ["GUIDE", "CLAIM"] }, topic: { type: "string" }, title: { type: "string" }, summary: { type: "string" }, body: { type: "object" }, evidence: { type: "string" } } }), responses: { "201": ok("Done"), "401": { $ref: "#/components/responses/Unauthorized" }, "403": { $ref: "#/components/responses/Forbidden" }, "409": { $ref: "#/components/responses/Conflict" } } },
     },
     "/api/v1/support/platform/public-alet/versions/{versionId}": {
-      put: { tags: ["Public Alet"], summary: "Edit a draft", operationId: "staffAletEdit", security: bearer, parameters: [{ name: "versionId", in: "path", required: true, schema: { type: "string", format: "uuid" } }], requestBody: jsonBody({ type: "object", required: ["title", "summary", "body", "evidence"], properties: { title: { type: "string", maxLength: 140 }, summary: { type: "string", maxLength: 300 }, body: { type: "object" }, evidence: { type: "string" }, expiresAt: { type: "string", format: "date-time", nullable: true } } }), responses: { "200": ok("Done"), "401": { $ref: "#/components/responses/Unauthorized" }, "403": { $ref: "#/components/responses/Forbidden" }, "409": { $ref: "#/components/responses/Conflict" } } },
+      put: { tags: ["Public Alet"], summary: "Edit a draft", operationId: "staffAletEdit", security: bearer, parameters: [{ name: "versionId", in: "path", required: true, schema: { type: "string", format: "uuid" } }], requestBody: jsonBody({ type: "object", required: ["title", "summary", "body", "evidence"], properties: { title: { type: "string", maxLength: 140 }, summary: { type: "string", maxLength: 300 }, body: { type: "object" }, evidence: { type: "string" }, expiresAt: { type: ["string", "null"], format: "date-time" } } }), responses: { "200": ok("Done"), "401": { $ref: "#/components/responses/Unauthorized" }, "403": { $ref: "#/components/responses/Forbidden" }, "409": { $ref: "#/components/responses/Conflict" } } },
     },
     "/api/v1/support/platform/public-alet/versions/{versionId}/revise": {
-      post: { tags: ["Public Alet"], summary: "Start the next version of an item", operationId: "staffAletRevise", security: bearer, parameters: [{ name: "versionId", in: "path", required: true, schema: { type: "string", format: "uuid" } }], requestBody: jsonBody({ type: "object", required: ["title", "summary", "body", "evidence"], properties: { title: { type: "string", maxLength: 140 }, summary: { type: "string", maxLength: 300 }, body: { type: "object" }, evidence: { type: "string" }, expiresAt: { type: "string", format: "date-time", nullable: true } } }), responses: { "201": ok("Done"), "401": { $ref: "#/components/responses/Unauthorized" }, "403": { $ref: "#/components/responses/Forbidden" }, "409": { $ref: "#/components/responses/Conflict" } } },
+      post: { tags: ["Public Alet"], summary: "Start the next version of an item", operationId: "staffAletRevise", security: bearer, parameters: [{ name: "versionId", in: "path", required: true, schema: { type: "string", format: "uuid" } }], requestBody: jsonBody({ type: "object", required: ["title", "summary", "body", "evidence"], properties: { title: { type: "string", maxLength: 140 }, summary: { type: "string", maxLength: 300 }, body: { type: "object" }, evidence: { type: "string" }, expiresAt: { type: ["string", "null"], format: "date-time" } } }), responses: { "201": ok("Done"), "401": { $ref: "#/components/responses/Unauthorized" }, "403": { $ref: "#/components/responses/Forbidden" }, "409": { $ref: "#/components/responses/Conflict" } } },
     },
     "/api/v1/support/platform/public-alet/versions/{versionId}/submit": {
       post: { tags: ["Public Alet"], summary: "Send a draft for review", operationId: "staffAletSubmit", security: bearer, parameters: [{ name: "versionId", in: "path", required: true, schema: { type: "string", format: "uuid" } }], responses: { "200": ok("Done"), "401": { $ref: "#/components/responses/Unauthorized" }, "403": { $ref: "#/components/responses/Forbidden" }, "409": { $ref: "#/components/responses/Conflict" } } },
@@ -1904,7 +1914,7 @@ export const openApiDocument = {
       post: { tags: ["Public Alet"], summary: "Publish an approved version", operationId: "staffAletPublish", security: bearer, parameters: [{ name: "versionId", in: "path", required: true, schema: { type: "string", format: "uuid" } }], responses: { "200": ok("Done"), "401": { $ref: "#/components/responses/Unauthorized" }, "403": { $ref: "#/components/responses/Forbidden" }, "409": { $ref: "#/components/responses/Conflict" } } },
     },
     "/api/v1/support/platform/public-alet/versions/{versionId}/withdraw": {
-      post: { tags: ["Public Alet"], summary: "Take a version down immediately", operationId: "staffAletWithdraw", security: bearer, parameters: [{ name: "versionId", in: "path", required: true, schema: { type: "string", format: "uuid" } }], requestBody: jsonBody({ type: "object", required: ["reason"], properties: { reason: { type: "string", minLength: 5, maxLength: 500 }, replacementKey: { type: "string", nullable: true } } }), responses: { "200": ok("Done"), "401": { $ref: "#/components/responses/Unauthorized" }, "403": { $ref: "#/components/responses/Forbidden" }, "409": { $ref: "#/components/responses/Conflict" } } },
+      post: { tags: ["Public Alet"], summary: "Take a version down immediately", operationId: "staffAletWithdraw", security: bearer, parameters: [{ name: "versionId", in: "path", required: true, schema: { type: "string", format: "uuid" } }], requestBody: jsonBody({ type: "object", required: ["reason"], properties: { reason: { type: "string", minLength: 5, maxLength: 500 }, replacementKey: { type: ["string", "null"] } } }), responses: { "200": ok("Done"), "401": { $ref: "#/components/responses/Unauthorized" }, "403": { $ref: "#/components/responses/Forbidden" }, "409": { $ref: "#/components/responses/Conflict" } } },
     },
     "/api/v1/support/platform/public-alet/switches": {
       put: { tags: ["Public Alet"], summary: "Stop or restore the chatbot or one link without a restart", operationId: "staffAletSwitch", security: bearer, requestBody: jsonBody({ type: "object", required: ["key", "disabled", "reason"], properties: { key: { type: "string", example: "chat" }, disabled: { type: "boolean" }, reason: { type: "string" } } }), responses: { "200": ok("Done"), "401": { $ref: "#/components/responses/Unauthorized" }, "403": { $ref: "#/components/responses/Forbidden" }, "409": { $ref: "#/components/responses/Conflict" } } },
@@ -1992,11 +2002,11 @@ export const openApiDocument = {
       },
       UpdateProfileRequest: {
         type: "object", minProperties: 1,
-        properties: { displayName: { type: "string" }, avatarUrl: { type: "string", format: "uri", nullable: true }, phoneNumber: { type: "string", nullable: true }, timezone: { type: "string", example: "Asia/Kolkata" }, language: { type: "string", example: "en-IN" } },
+        properties: { displayName: { type: "string" }, avatarUrl: { type: ["string", "null"], format: "uri" }, phoneNumber: { type: ["string", "null"] }, timezone: { type: "string", example: "Asia/Kolkata" }, language: { type: "string", example: "en-IN" } },
       },
       UpdateTenantRequest: {
         type: "object", minProperties: 1,
-        properties: { name: { type: "string" }, timezone: { type: "string" }, language: { type: "string" }, logoUrl: { type: "string", format: "uri", nullable: true }, allowedDomains: { type: "array", items: { type: "string" } }, settings: { type: "object", additionalProperties: true, nullable: true } },
+        properties: { name: { type: "string" }, timezone: { type: "string" }, language: { type: "string" }, logoUrl: { type: ["string", "null"], format: "uri" }, allowedDomains: { type: "array", items: { type: "string" } }, settings: { type: ["object", "null"], additionalProperties: true } },
       },
       AddMemberRequest: {
         type: "object", required: ["email", "role"], properties: { email: { type: "string", format: "email" }, role: { $ref: "#/components/schemas/MembershipRole" } },
@@ -2012,7 +2022,7 @@ export const openApiDocument = {
         type: "object", required: ["type", "name", "rules"],
         properties: {
           type: { type: "string", enum: ["AI", "SENDING", "RETENTION", "DELETION", "ABUSE"] },
-          name: { type: "string" }, description: { type: "string", nullable: true },
+          name: { type: "string" }, description: { type: ["string", "null"] },
           rules: { $ref: "#/components/schemas/PolicyRules" },
         },
       },
@@ -2031,8 +2041,8 @@ export const openApiDocument = {
         type: "object", required: ["recipients"],
         properties: {
           subject: { type: "string", maxLength: 998 },
-          textBody: { type: "string", nullable: true },
-          htmlBody: { type: "string", nullable: true },
+          textBody: { type: ["string", "null"] },
+          htmlBody: { type: ["string", "null"] },
           recipients: {
             type: "object", required: ["to"],
             properties: {
@@ -2058,23 +2068,23 @@ export const openApiDocument = {
       },
       Plan: {
         type: "object",
-        properties: { id: { type: "string" }, code: { type: "string" }, name: { type: "string" }, tagline: { type: "string", nullable: true }, priceMonthly: { type: "integer", description: "Price in cents, per user / month" }, userLimit: { type: "integer" }, mailboxLimit: { type: "integer" }, storageLimitGb: { type: "integer" }, features: { type: "array", items: { type: "string" } } },
+        properties: { id: { type: "string" }, code: { type: "string" }, name: { type: "string" }, tagline: { type: ["string", "null"] }, priceMonthly: { type: "integer", description: "Price in cents, per user / month" }, userLimit: { type: "integer" }, mailboxLimit: { type: "integer" }, storageLimitGb: { type: "integer" }, features: { type: "array", items: { type: "string" } } },
       },
       SubscriptionInfo: {
         type: "object",
         properties: {
           workspace: { type: "object", properties: { id: { type: "string" }, name: { type: "string" } } },
-          id: { type: "string", nullable: true }, status: { type: "string", nullable: true },
-          currentPeriodEnd: { type: "string", format: "date-time", nullable: true }, trialEnd: { type: "string", format: "date-time", nullable: true },
-          cancelAtPeriodEnd: { type: "boolean" }, stripeCustomerId: { type: "string", nullable: true }, plan: { $ref: "#/components/schemas/Plan" },
+          id: { type: ["string", "null"] }, status: { type: ["string", "null"] },
+          currentPeriodEnd: { type: ["string", "null"], format: "date-time" }, trialEnd: { type: ["string", "null"], format: "date-time" },
+          cancelAtPeriodEnd: { type: "boolean" }, stripeCustomerId: { type: ["string", "null"] }, plan: { $ref: "#/components/schemas/Plan" },
         },
       },
       InvoiceInfo: {
         type: "object",
         properties: {
-          id: { type: "string" }, number: { type: "string", nullable: true }, amountDue: { type: "integer" }, currency: { type: "string" },
-          status: { type: "string" }, periodStart: { type: "string", nullable: true }, periodEnd: { type: "string", nullable: true },
-          hostedInvoiceUrl: { type: "string", nullable: true }, invoicePdfUrl: { type: "string", nullable: true }, createdAt: { type: "string" },
+          id: { type: "string" }, number: { type: ["string", "null"] }, amountDue: { type: "integer" }, currency: { type: "string" },
+          status: { type: "string" }, periodStart: { type: ["string", "null"] }, periodEnd: { type: ["string", "null"] },
+          hostedInvoiceUrl: { type: ["string", "null"] }, invoicePdfUrl: { type: ["string", "null"] }, createdAt: { type: "string" },
         },
       },
       CheckoutUrl: { type: "object", properties: { url: { type: "string", format: "uri" } } },

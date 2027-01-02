@@ -7,7 +7,7 @@ const app = createApp();
 describe("API documentation", () => {
   it("serves a complete OpenAPI document", async () => {
     const response = await request(app).get("/api/docs.json").expect(200);
-    expect(response.body.openapi).toBe("3.0.3");
+    expect(response.body.openapi).toBe("3.1.0");
     expect(response.body.paths).toHaveProperty("/api/v1/auth/login");
     expect(response.body.paths).toHaveProperty("/api/metrics");
     expect(response.body.paths).toHaveProperty("/api/v1/membership/members");

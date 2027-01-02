@@ -21,6 +21,9 @@
   var open = false;
   var known = false;
   var gone = false;
+  var alive = false;
+  var loads = 0;
+  var link = null;
   var hidden = [];
   var overflow = "";
 
@@ -28,6 +31,8 @@
   frame.src = origin + "/alet/embed";
   frame.title = "Zoiko Mail assistant";
   frame.referrerPolicy = "no-referrer";
+  // For speaking a question. The browser still asks the visitor first.
+  frame.allow = "microphone " + origin;
   frame.setAttribute("allowtransparency", "true");
 
   function size() {
@@ -42,8 +47,9 @@
         : "inset:0;width:100%;height:100%;";
     }
     else if (open)
+      // Ends below the site's own menu, unless the window is very low.
       css +=
-        "right:16px;bottom:16px;width:clamp(360px,32vw,440px);height:min(760px,calc(100vh - 32px));" +
+        "right:16px;bottom:16px;width:clamp(360px,32vw,440px);height:min(760px,max(min(420px,calc(100vh - 32px)),calc(100vh - 140px)));" +
         "border-radius:16px;box-shadow:0 18px 50px rgba(10,46,87,.3);";
     else css += "right:8px;bottom:8px;width:80px;height:80px;";
     frame.style.cssText = css;
@@ -92,8 +98,12 @@
       window.visualViewport.removeEventListener("scroll", keyboard);
     }
     frame.remove();
-    if (!/^(https:|mailto:)/i.test(contact)) return;
-    var link = document.createElement("a");
+    offerContact();
+  }
+
+  function offerContact() {
+    if (link || !/^(https:|mailto:)/i.test(contact)) return;
+    link = document.createElement("a");
     link.href = contact;
     link.textContent = "Contact Zoiko Mail";
     link.style.cssText =
@@ -102,14 +112,30 @@
     document.body.appendChild(link);
   }
 
+  // The app's address may have been out of reach when the page opened.
+  function reload() {
+    if (known || gone || alive || loads >= 10) return;
+    loads += 1;
+    frame.src = origin + "/alet/embed";
+    setTimeout(reload, 30000);
+  }
+
   function onMessage(event) {
     if (event.origin !== origin || event.source !== frame.contentWindow) return;
     var data = event.data;
     if (!data || data.source !== "zoiko-alet") return;
     if (data.type === "ready") return layout();
     if (data.type !== "state") return;
+    // Not yet: it goes on trying by itself, with the contact link meanwhile.
+    if (data.later) {
+      alive = true;
+      return offerContact();
+    }
     if (!data.available) return giveUp();
     known = true;
+    // It was only slow to start.
+    if (link) link.remove();
+    link = null;
     open = data.open === true;
     layout();
   }
@@ -124,8 +150,9 @@
     size();
     document.body.appendChild(frame);
     setTimeout(function () {
-      if (!known) giveUp();
+      if (!known && !gone) offerContact();
     }, 15000);
+    setTimeout(reload, 30000);
   }
 
   if (document.body) start();
