@@ -33,8 +33,8 @@
   line-height: var(--alet-leading);
   text-align: start;
 }
-/* The mail app has a dark theme, and there the chat follows it. */
-:global(.dark) .inApp {
+/* Chosen in the header, or the mail app's own. */
+.night {
   --alet-navy: #dce8fa;
   --alet-blue: #2f6fed;
   --alet-blue-dark: #9dbeff;
@@ -91,9 +91,11 @@
   width: 56px;
   height: 56px;
   padding: 0;
+  /* The same rounded square as the logo in the chat's header. */
+  overflow: hidden;
   border: 2px solid #ffffff;
-  border-radius: 50%;
-  background: var(--alet-bar);
+  border-radius: 14px;
+  background: #ffffff;
   box-shadow: 0 6px 20px rgba(10, 46, 87, 0.35);
   cursor: pointer;
 }
@@ -105,11 +107,11 @@
   margin: 12px 20px 20px auto;
 }
 .launcher:hover {
-  background: var(--alet-press);
+  box-shadow: 0 8px 26px rgba(10, 46, 87, 0.55);
 }
 .launcher img {
-  width: 30px;
-  height: 30px;
+  width: 100%;
+  height: 100%;
   object-fit: contain;
 }
 
@@ -121,7 +123,8 @@
   display: flex;
   flex-direction: column;
   width: clamp(360px, 32vw, 440px);
-  height: min(760px, calc(100dvh - 32px));
+  /* Ends below the page's own top bar, unless the window is very low. */
+  height: min(760px, max(min(420px, calc(100dvh - 32px)), calc(100dvh - 100px)));
   overflow: hidden;
   /* Only the messages scroll. "hidden" can still be scrolled by a script. */
   overflow: clip;
@@ -140,12 +143,24 @@
 .still .panel {
   animation: none;
 }
-/* In the mail app: above the row of buttons under a message, and beneath its
-   dialogs (50), so neither Create task nor Send is ever covered. On small
-   screens, over its bottom bar and the round Compose button (20 and 30). */
+/* In the mail app: in the corner, beneath its dialogs (50). The row of buttons
+   under a message, and Alet AI's own box, end before it, so neither Create
+   task nor Send is ever covered. On small screens, over the bottom bar and the
+   round Compose button (20 and 30). */
 .inApp .launcher {
-  inset-block-end: 84px;
+  inset-block-end: 16px;
   z-index: 35;
+}
+@media (min-width: 1024px) {
+  :global(body):has(.inApp) :global([data-beside-chat="actions"]) {
+    padding-inline-end: 88px;
+  }
+}
+/* Wider than this, the box is in the middle and far from the corner. */
+@media (min-width: 1024px) and (max-width: 1499px) {
+  :global(body):has(.inApp) :global([data-beside-chat="box"]) {
+    padding-inline-end: 88px;
+  }
 }
 .inApp .panel {
   z-index: 45;
@@ -154,6 +169,11 @@
   .inApp .launcher {
     inset-block-end: calc(148px + env(safe-area-inset-bottom, 0px));
     inset-inline-end: calc(16px + env(safe-area-inset-right, 0px));
+  }
+  /* The buttons under a message, or Alet AI's own box, are on top of the
+     bottom bar: above those too. */
+  :global(body):has(:global([data-beside-chat])) .inApp .launcher {
+    inset-block-end: calc(212px + env(safe-area-inset-bottom, 0px));
   }
 }
 /* Full screen on a phone, and always inside the website's frame. */
@@ -174,9 +194,12 @@
 .framed .launcher {
   inset-block-end: 12px;
   inset-inline-end: 12px;
+  /* The website's frame is only a little larger than the button. */
+  box-shadow: 0 2px 8px rgba(10, 46, 87, 0.35);
 }
 
 .header {
+  container-type: inline-size;
   display: flex;
   flex: none;
   align-items: center;
@@ -249,7 +272,82 @@
   background: rgba(255, 255, 255, 0.16);
 }
 
+/* The way back, on a line of its own so that the header stays as designed. */
+.crumb {
+  flex: none;
+  padding: 4px 8px 0;
+  background: var(--alet-surface);
+}
+.crumb button {
+  position: relative;
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 32px;
+  padding: 4px 10px 4px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--alet-blue-dark);
+  font: inherit;
+  font-size: calc(0.875rem * var(--alet-text));
+  font-weight: 600;
+  cursor: pointer;
+}
+/* Easier to press than it looks. */
+.crumb button::before {
+  position: absolute;
+  inset: -4px -6px -8px;
+  content: "";
+}
+.crumb button:hover {
+  background: var(--alet-pale);
+}
+.crumb + .scroll {
+  padding-block-start: 6px;
+}
+
+/* Four buttons in a window beside the page: closer together, so that the name
+   and the line under it fit. On a phone there are three, at full size. */
+/* Minimize and Close keep their full size; the two beside them are narrower. */
+.root:not(.sheet) .header .bar .icon {
+  width: 40px;
+}
+@container (max-width: 400px) {
+  .root:not(.sheet) .header .bar .icon {
+    width: 28px;
+  }
+  .root:not(.sheet) .header img {
+    width: 36px;
+    height: 36px;
+    margin-inline-start: -4px;
+    margin-inline-end: 6px;
+  }
+  .root:not(.sheet) .brand p {
+    font-size: calc(0.75rem * var(--alet-text));
+  }
+}
+@container (max-width: 440px) {
+  .brand .long {
+    font-size: calc(1rem * var(--alet-text));
+  }
+}
+
+/* The menu and the theme, beside the window's own buttons. */
+.bar {
+  display: flex;
+  flex: none;
+}
+@media (max-width: 340px) {
+  .header img {
+    width: 36px;
+    height: 36px;
+    margin-inline-end: 6px;
+  }
+}
+
 .scope {
+  container-type: inline-size;
   position: sticky;
   inset-block-start: 0;
   z-index: 1;
@@ -264,6 +362,8 @@
   color: var(--alet-navy);
 }
 
+/* The strip and the line above it have the sizes of the approved design, which
+   keeps each of them on one line. Everything else is 14 pixels or more. */
 .scope p {
   margin: 0;
   font-size: calc(0.8125rem * var(--alet-text));
@@ -283,6 +383,30 @@
   font-size: calc(0.8125rem * var(--alet-text));
   font-weight: 600;
   cursor: pointer;
+}
+/* On one line on a phone, as designed. */
+.sheet .scope p,
+.sheet .scope button {
+  font-size: calc(0.75rem * var(--alet-text));
+}
+.sheet .scope p {
+  letter-spacing: 0;
+}
+.sheet .scope button {
+  padding-inline: 8px;
+}
+/* And in the narrowest window beside a page. */
+@container (max-width: 400px) {
+  .scope p,
+  .scope button {
+    font-size: calc(0.75rem * var(--alet-text));
+  }
+  .scope p {
+    letter-spacing: 0;
+  }
+  .scope button {
+    padding-inline: 8px;
+  }
 }
 /* Easier to press than it looks. */
 .scope button::before {
@@ -343,13 +467,16 @@
 .greeting .link {
   display: flex;
 }
+.sheet .greeting .link {
+  min-height: 32px;
+}
 .root .scroll > .greeting + h4 {
   margin-block-start: 6px;
 }
 /* A small capital label over a part of a screen. */
 .scroll .eyebrow {
   color: var(--alet-blue-dark);
-  font-size: calc(0.8125rem * var(--alet-text));
+  font-size: calc(0.875rem * var(--alet-text));
   font-weight: 700;
   letter-spacing: 0.03em;
   text-transform: uppercase;
@@ -376,7 +503,7 @@
   background: var(--alet-pale);
   color: var(--alet-muted);
   font: inherit;
-  font-size: calc(0.8125rem * var(--alet-text));
+  font-size: calc(0.875rem * var(--alet-text));
   text-align: start;
   cursor: pointer;
 }
@@ -435,7 +562,7 @@
 }
 .card .over {
   color: var(--alet-blue-dark);
-  font-size: calc(0.8125rem * var(--alet-text));
+  font-size: calc(0.875rem * var(--alet-text));
   font-weight: 700;
   letter-spacing: 0.03em;
   text-transform: uppercase;
@@ -532,7 +659,7 @@
   background: var(--alet-pale);
   color: var(--alet-blue-dark);
   content: counter(step, decimal-leading-zero);
-  font-size: 0.75rem;
+  font-size: 0.875rem;
   font-weight: 700;
 }
 .can,
@@ -714,7 +841,7 @@
 }
 .caps .field label {
   color: var(--alet-navy);
-  font-size: calc(0.8125rem * var(--alet-text));
+  font-size: calc(0.875rem * var(--alet-text));
   letter-spacing: 0.02em;
   text-transform: uppercase;
 }
@@ -828,6 +955,25 @@
   margin-block-start: 6px;
 }
 /* A little room above the newest question once it is scrolled to the top. */
+.talk {
+  list-style: none;
+}
+.talk > li + li {
+  margin-block-start: calc(var(--alet-gap) * 1.5);
+}
+.step {
+  display: block;
+  color: var(--alet-muted);
+  font-size: calc(0.875rem * var(--alet-text));
+}
+.offline {
+  flex: none;
+  margin: 0;
+  padding: 8px 16px;
+  background: var(--alet-bar);
+  color: #ffffff;
+  font-size: calc(0.875rem * var(--alet-text));
+}
 .root [data-turn] {
   scroll-margin-block-start: 12px;
 }
@@ -884,7 +1030,7 @@
 }
 .cite {
   color: var(--alet-muted);
-  font-size: calc(0.8125rem * var(--alet-text));
+  font-size: calc(0.875rem * var(--alet-text));
 }
 .shown {
   margin: 0;
@@ -1077,6 +1223,52 @@
   color: #ffffff;
   cursor: pointer;
 }
+.mic {
+  color: var(--alet-blue-dark);
+}
+.icon.mic:hover {
+  background: var(--alet-pale);
+}
+.icon.mic[data-on] {
+  background: var(--alet-blue);
+  color: #ffffff;
+  animation: listening 1.4s ease-in-out infinite;
+}
+@keyframes listening {
+  50% {
+    box-shadow: 0 0 0 5px var(--alet-pale);
+  }
+}
+.still .mic[data-on] {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .icon.mic[data-on] {
+    animation: none;
+  }
+}
+.voice {
+  margin-block-end: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--alet-line-soft);
+  border-radius: 12px;
+  background: var(--alet-pale);
+  font-size: calc(0.875rem * var(--alet-text));
+}
+.voice p {
+  margin: 0 0 8px;
+}
+.listening {
+  margin: 0 0 6px;
+  color: var(--alet-blue-dark);
+  font-size: calc(0.875rem * var(--alet-text));
+  font-weight: 600;
+}
+.aloud {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
 .send:hover {
   background: var(--alet-press);
 }
@@ -1093,7 +1285,7 @@
   align-items: center;
   margin-block-start: 6px;
   color: var(--alet-muted);
-  font-size: calc(0.8125rem * var(--alet-text));
+  font-size: calc(0.875rem * var(--alet-text));
 }
 .footer p {
   margin: 0;
@@ -1118,7 +1310,7 @@
 .header :where(button):focus-visible,
 .launcher:focus-visible {
   outline-color: #ffffff !important;
-  outline-offset: -5px !important;
+  outline-offset: -8px !important;
 }
 /* These are only ever focused by the chat itself, to be read from there. */
 .scroll h3:focus,

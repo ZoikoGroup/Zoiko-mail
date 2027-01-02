@@ -5,6 +5,7 @@ import { getAccessToken, getPlatformToken } from "./auth-storage";
 export type AletStatus = "DRAFT" | "REVIEW" | "APPROVED" | "PUBLISHED" | "SUPERSEDED" | "WITHDRAWN";
 export type AletKind = "GUIDE" | "CLAIM" | "PLAN" | "CAPABILITY" | "NOTICE" | "HEALTH";
 export type AletSubmissionStatus = "NEW" | "IN_PROGRESS" | "CLOSED";
+export type AletResult = "FIXED" | "ANSWERED" | "NO_CHANGE" | "DUPLICATE" | "INVALID";
 export interface AletSubmission {
   id: string;
   reference: string;
@@ -16,6 +17,7 @@ export interface AletSubmission {
   contentRefs: string[];
   createdAt: string;
   outcome: string | null;
+  result: AletResult | null;
 }
 export interface AletInbox {
   items: AletSubmission[];
@@ -74,6 +76,8 @@ export interface AletOverview {
   components: Array<{ id: string; label: string }>;
   features: string[];
   readiness: Array<{ label: string; ok: boolean; detail: string }>;
+  /** Daily totals added up over 30 days. Nothing about any visitor. */
+  usage: { on: boolean; totals: Array<{ event: string; total: number }> };
 }
 
 function staff<T>(path: string, method: "GET" | "POST" | "PUT" = "GET", body?: object): Promise<T> {
@@ -98,6 +102,6 @@ export const aletStaffApi = {
   deleteSubmission: (id: string, reason: string) => staff(`/submissions/${id}/delete`, "POST", { reason }),
   openSubmission: (id: string) =>
     staff<AletSubmission & { details: Record<string, unknown>; marketingOptIn: boolean; noticeVersion: string }>(`/submissions/${id}`),
-  moveSubmission: (id: string, status: AletSubmissionStatus, outcome?: string) => staff(`/submissions/${id}`, "PUT", { status, outcome }),
+  moveSubmission: (id: string, status: AletSubmissionStatus, outcome?: string, result?: AletResult) => staff(`/submissions/${id}`, "PUT", { status, outcome, result }),
   setSwitch: (key: string, disabled: boolean, reason: string) => staff("/switches", "PUT", { key, disabled, reason }),
 };

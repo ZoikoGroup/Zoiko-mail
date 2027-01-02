@@ -59,9 +59,14 @@ export function createApp() {
       // developers run the app on different ports (Next falls back to 3001 when
       // 3000 is taken), and each needs to reach the same API. Comma-separated,
       // trimmed, blanks dropped — never a wildcard.
-      origin: env.CORS_ORIGIN.split(",")
-        .map((origin) => origin.trim())
-        .filter(Boolean),
+      // On a developer's own computer any local port is allowed as well. Without
+      // that, the app opens on port 3003 but sign-in and the chat fail there.
+      origin: [
+        ...env.CORS_ORIGIN.split(",")
+          .map((origin) => origin.trim())
+          .filter(Boolean),
+        ...(env.NODE_ENV === "development" ? [/^http:\/\/(?:localhost|127\.0\.0\.1):\d{2,5}$/] : []),
+      ],
       credentials: true,
       // Content-Disposition is not a CORS-safelisted response header, so
       // without this the browser hides it from the page and a download falls

@@ -501,6 +501,7 @@ export function AssistantPage() {
           </div>
 
           <form
+            data-beside-chat="box"
             className="relative border-t border-[var(--border)] bg-[var(--surface)] px-4 pb-4 pt-3 lg:px-6"
             onSubmit={(e) => {
               e.preventDefault();

@@ -12,7 +12,7 @@
 // So starting the frontend now starts what it depends on, through dev-up, so
 // there is one way the API gets started and it is the one that works.
 //
-// It never blocks the frontend: if the API still can't be brought up, it says
+// For the API, it never blocks the frontend: if the API still can't be brought up, it says
 // why and lets Next start anyway. Skipped for a remote API (a tunnel, staging)
 // and when ZOIKO_SKIP_API_CHECK=1.
 
@@ -75,7 +75,28 @@ function shell() {
   return null;
 }
 
+/**
+ * Two copies from one folder write over each other's .next files, and then both
+ * serve pages with parts missing. So a second one is not started.
+ */
+async function alreadyRunning() {
+  if (process.env.CI || process.env.ZOIKO_SECOND_COPY === "1") return false;
+  try {
+    const res = await fetch("http://localhost:3000/alet-widget.js", { signal: AbortSignal.timeout(4000) });
+    return res.ok && (await res.text()).includes("Zoiko Mail");
+  } catch {
+    return false;
+  }
+}
+
 async function main() {
+  if (await alreadyRunning()) {
+    say("Zoiko Mail is ALREADY RUNNING. Open http://localhost:3000 in your browser.");
+    say("Nothing else was started: a second copy from the same folder breaks both.");
+    say("To start it here instead, stop the first one with Ctrl+C. For a copy in another folder, set ZOIKO_SECOND_COPY=1.");
+    process.exitCode = 1;
+    return;
+  }
   if (process.env.ZOIKO_SKIP_API_CHECK === "1" || process.env.CI) return;
 
   const base = apiUrl().replace(/\/+$/, "");

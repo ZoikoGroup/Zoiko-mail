@@ -10,8 +10,10 @@ import {
   MOVE_GOALS,
   PROBLEM_ROUTES,
   PROVIDERS,
+  RESTS_ON_RECORD,
   aiConfigured,
   capabilitiesOn,
+  countsOn,
   goalReady,
   CLAIM_TOPICS,
   DEFAULT_LOCALE,
@@ -20,6 +22,9 @@ import {
   PUBLIC_LOCALES,
   SCREENS,
   linkDestination,
+  reviewedHere,
+  voiceOn,
+  writingHelpOn,
   type LinkKey,
 } from "./public-alet.catalog.js";
 import {
@@ -31,20 +36,24 @@ import {
   type ContentBody,
 } from "./public-alet.schema.js";
 import { logger } from "../../config/logger.js";
-import { embedder } from "./public-alet.embedding.js";
-import { routeFor } from "./public-alet.routing.js";
+import { embedder, likeExamples } from "./public-alet.embedding.js";
+import { distance, guideAnswers, routeFor, spelled, type AnswerRoute } from "./public-alet.routing.js";
 import { guestSessions } from "./public-alet.sessions.js";
+import { hasClearVoice } from "./public-alet.speech.js";
 import { publicAletSubmissions } from "./public-alet.submissions.js";
 
 const PAGE_SIZE = 8;
+/** Ranked whole and then cut into pages, so that no guide moves between two pages and is missed. */
+const MOST_RANKED = PAGE_SIZE * 20 + 1;
 const PHISHING_GUIDE = "stay-safe-from-phishing";
 
 /**
- * What a visitor may read: published, not expired, and about something this
- * deployment has turned on. Checked in the query of every read, never from a
+ * What a visitor may read: published, approved, not expired, and about
+ * something this deployment has turned on. Checked in the query of every read, never from a
  * cache, so withdrawing something takes effect on the next request.
  */
 const publicNow = () => ({
+  ...reviewedHere(),
   status: "PUBLISHED" as const,
   locale: DEFAULT_LOCALE,
   AND: [
@@ -148,7 +157,7 @@ export const replaceContacts = (text: string, address: string, number: string) =
   text.replace(/[^\s@<>]+@[^\s@<>]+\.[^\s@<>,;]+/g, address).replace(/\+?\d[\d\s().-]{7,}\d/g, number);
 
 /** Say nothing about the subject, and would match unrelated guides. */
-const EMPTY_WORDS = new Set(["much", "many", "app"]);
+const EMPTY_WORDS = new Set(["much", "many", "app", "please", "hi", "hello", "hey", "thanks"]);
 
 /** One tsquery per word typed, each matching the word or its synonyms. */
 export function searchGroups(query: string): string[] {
@@ -160,6 +169,7 @@ export function searchGroups(query: string): string[] {
       .replace(/\b(?:sign|signing)[\s-]?up\b/g, "signup")
       .replace(/\b(?:sign|log|signing|logging)[\s-]?(?:in|on)\b/g, "signin")
       .replace(/\b(?:get|getting|find|finding) (?:my way )?around\b/g, "navigate")
+      .replace(/\bwho are you\b|\bare you (?:an? )?(?:real |chat ?)?(?:robot|bot|human|person|ai|machine)\b/g, "alet assistant")
       .match(/[\p{L}\p{N}]+/gu) ?? [];
   return [...new Set(words)].filter((word) => !EMPTY_WORDS.has(word) || new Set(words).size === 1).slice(0, 12).map((word) => {
     const family = SYNONYMS.find((group) => group.includes(word)) ?? [word];
@@ -176,7 +186,7 @@ const recordsOf = (kind: PublicAletContentKind) =>
   });
 
 type RecordRow = Awaited<ReturnType<typeof recordsOf>>[number];
-const FINISHED = ["RESOLVED", "COMPLETED", "CANCELLED"];
+const FINISHED = ["RESOLVED", "COMPLETED", "CANCELLED", "ENDED"];
 
 /** Parts of the service that a started, unfinished incident names. */
 function affectedParts(notices: RecordRow[]): Set<string> {
@@ -192,6 +202,14 @@ function affectedParts(notices: RecordRow[]): Set<string> {
 function setupOff(key: string): boolean {
   const route = ONBOARDING_ROUTES.find((r) => r.guideKey === key);
   return route !== undefined && !CAPABILITIES[route.capability]!();
+}
+
+/** Guides among these that describe something no published record confirms for any provider. */
+async function notConfirmed(keys: string[]): Promise<Set<string>> {
+  const asked = keys.filter((key) => RESTS_ON_RECORD[key]);
+  if (asked.length === 0) return new Set();
+  const rows = await recordsOf("CAPABILITY");
+  return new Set(asked.filter((key) => !providerSupport(RESTS_ON_RECORD[key]!, rows).some((p) => p.state === "AVAILABLE" || p.state === "LIMITED")));
 }
 
 /** What is approved for each provider. No record means not verified. */
@@ -216,22 +234,8 @@ async function publishedKeys(keys: string[]): Promise<Set<string>> {
   return new Set(rows.map((r) => r.key));
 }
 
-/** Edits needed to turn one word into the other (swapped neighbours are one), or 9 when clearly unrelated. */
-function distance(a: string, b: string): number {
-  if (Math.abs(a.length - b.length) > 2) return 9;
-  let before: number[] = [];
-  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
-  for (let i = 1; i <= a.length; i += 1) {
-    const next = [i];
-    for (let j = 1; j <= b.length; j += 1) {
-      next[j] = Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
-      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) next[j] = Math.min(next[j]!, before[j - 2]! + 1);
-    }
-    before = row;
-    row = next;
-  }
-  return row[b.length]!;
-}
+/** Spelled correctly, though the guides may not use them: "where" must not become "there". */
+const EVERYDAY = new Set("what when where which while whose will would could should does done have having with from this that these those they them then than there here your yours mine about some someone somebody anyone many much more most very just like want need make made take give gives given tell know good best still ever never please thanks hello".split(" "));
 
 /**
  * The query with likely typing mistakes put right, using only words that
@@ -243,7 +247,7 @@ async function respell(query: string): Promise<string | null> {
   let changed = false;
   const fixed = query.replace(/[\p{L}]{4,}/gu, (word) => {
     const typed = word.toLowerCase();
-    if (known.has(typed)) return word;
+    if (known.has(typed) || EVERYDAY.has(typed)) return word;
     let best = typed.length > 7 ? 3 : 2; // at most two mistakes in a long word, one in a short one
     let found: string | null = null;
     for (const k of known) {
@@ -263,6 +267,7 @@ const searchable = (kinds: PublicAletContentKind[], topic: string | undefined) =
   c.kind::text = ANY(${kinds}::text[])
   AND v.status = 'PUBLISHED'
   AND v.locale = ${DEFAULT_LOCALE}
+  ${env.NODE_ENV === "production" ? Prisma.sql`AND v.approved_by_user_id IS NOT NULL` : Prisma.empty}
   AND (v.expires_at IS NULL OR v.expires_at > now() AT TIME ZONE 'UTC')
   AND (v.requires IS NULL OR v.requires = ANY(${capabilitiesOn()}::text[]))
   ${topic ? Prisma.sql`AND c.topic = ${topic}` : Prisma.empty}`;
@@ -334,13 +339,29 @@ async function similar(query: string, kinds: PublicAletContentKind[], topic: str
   }
 }
 
+/** Items whose example questions are most like this one, most alike first. */
+async function byExample(query: string, kinds: PublicAletContentKind[], topic: string | undefined): Promise<Found[]> {
+  const keys = (await likeExamples(replaceContacts(spelled(query), " ", " "))).map((e) => e.leadsTo).filter((key) => !key.startsWith("@")).slice(0, MOST_BY_MEANING);
+  if (keys.length === 0) return [];
+  const rows = await prisma.publicAletContentVersion.findMany({
+    where: { ...publicNow(), content: { key: { in: keys }, kind: { in: kinds }, ...(topic ? { topic } : {}) } },
+    select: { id: true, title: true, summary: true, version: true, content: { select: { key: true, topic: true } } },
+  });
+  return rows.map(({ content, ...row }) => ({ ...row, ...content })).sort((a, b) => keys.indexOf(a.key) - keys.indexOf(b.key));
+}
+
+/** These have facts of their own to protect, so a close match goes straight there. The rest are only a second choice. */
+const PROTECTED: AnswerRoute[] = ["security", "privacy", "contact", "sales", "plans", "status", "trust"];
+const VERY_ALIKE = 0.82;
+const NEARLY_THE_SAME = 0.9;
+
 /**
- * One list from two: an item earns more the higher each search placed it, so
+ * One list from several: an item earns more the higher each search placed it, so
  * what both agree on comes first (reciprocal rank fusion).
  */
-function fuse(byWords: Found[], byMeaning: Found[]): Found[] {
+function fuse(...lists: Found[][]): Found[] {
   const scores = new Map<string, { item: Found; score: number }>();
-  for (const list of [byWords, byMeaning]) {
+  for (const list of lists) {
     list.forEach((item, i) => {
       const score = (scores.get(item.id)?.score ?? 0) + 1 / (60 + i);
       scores.set(item.id, { item, score });
@@ -379,11 +400,17 @@ export const publicAletService = {
     return {
       enabled,
       name: env.PUBLIC_ALET_NAME,
-      writingHelp: env.PUBLIC_ALET_WRITING_HELP,
+      writingHelp: writingHelpOn(),
+      voice: voiceOn(),
+      /** Whether this server has a voice of its own to read answers with. */
+      clearVoice: voiceOn() && hasClearVoice(),
       aiAnswers: enabled && aiConfigured() && !off.has("ai"),
       ...publicAletSubmissions.offered(off),
       sessions: guestSessions.enabled(),
       noticeVersion: env.PUBLIC_ALET_NOTICE_VERSION ?? null,
+      noticeDate: env.PUBLIC_ALET_NOTICE_DATE ?? null,
+      /** Whether the chat may say which of its parts are used. */
+      counts: countsOn(),
       topics: GUIDE_TOPICS.map(({ id, label }) => ({ id, label })),
       screens: SCREENS.filter((s) => !off.has(s)),
       defaultLocale: DEFAULT_LOCALE,
@@ -398,6 +425,9 @@ export const publicAletService = {
         privacyContact: link("contact_privacy"),
         terms: link("terms"),
         statusPage: link("status_page"),
+        product: link("product_page"),
+        contactPage: link("contact_page"),
+        abuse: link("report_abuse"),
         accessibility: link("accessibility"),
       },
     };
@@ -425,8 +455,17 @@ export const publicAletService = {
     return { guides: rows.map(({ content, ...r }) => ({ ...content, ...r })) };
   },
 
+  /** These guides, in this order, where they are published. */
+  async guidesNamed(keys: string[]): Promise<FoundGuide[]> {
+    const rows = await prisma.publicAletContentVersion.findMany({
+      where: { ...publicNow(), content: { kind: "GUIDE", key: { in: keys } } },
+      select: { title: true, summary: true, version: true, content: { select: { key: true, topic: true } } },
+    });
+    return keys.flatMap((key) => rows.filter((r) => r.content.key === key).map(({ content, ...r }) => ({ ...content, ...r })));
+  },
+
   async search(input: { query: string; topic?: string; page: number }) {
-    const find = (query: string) => match(searchGroups(query), ["GUIDE"], input.topic, input.page * PAGE_SIZE + 1);
+    const find = (query: string) => match(searchGroups(query), ["GUIDE"], input.topic, MOST_RANKED);
     let found = await find(input.query);
     let corrected: string | null = null;
     const route = routeFor(input.query);
@@ -436,10 +475,12 @@ export const publicAletService = {
       if (other) found = await find(other);
       if (found.length) corrected = other;
     }
-    if (!route) found = fuse(found, await similar(corrected ?? input.query, ["GUIDE"], input.topic));
+    if (!route) found = fuse(found, ...(await Promise.all([similar(corrected ?? input.query, ["GUIDE"], input.topic), byExample(input.query, ["GUIDE"], input.topic)])));
     found = found.slice((input.page - 1) * PAGE_SIZE, input.page * PAGE_SIZE + 1);
     const rows = found.map(({ key, topic, title, summary, version }) => ({ key, topic, title, summary, version }));
     const results = rows.slice(0, PAGE_SIZE);
+    // Shows where guides are missing. Never the words that were searched for.
+    if (input.page === 1) logger.info({ results: results.length, more: rows.length > PAGE_SIZE, topic: input.topic ?? null, route, corrected: corrected !== null }, "Public chatbot: search handled");
     return { results, hasMore: rows.length > PAGE_SIZE, corrected, route, incident: await publicAletService.incidentFor(results.map((r) => r.key)) };
   },
 
@@ -452,10 +493,38 @@ export const publicAletService = {
   },
 
   /** What an AI answer may be written from: the best few published items. */
+  /** The fixed screen whose example questions are most like this one, unless a guide's are more so. */
+  async screenLike(question: string): Promise<{ route: AnswerRoute; sure: boolean } | null> {
+    const [first] = await likeExamples(replaceContacts(spelled(question), " ", " "));
+    if (!first?.leadsTo.startsWith("@") || first.leadsTo === "@none") return null;
+    const route = first.leadsTo.slice(1) as AnswerRoute;
+    return { route, sure: first.closeness >= (PROTECTED.includes(route) ? VERY_ALIKE : NEARLY_THE_SAME) && !guideAnswers(route, question) };
+  },
+
+  /** The guide known to answer a question that is almost the same as this one. */
+  async guideLike(question: string): Promise<string | null> {
+    const [first] = await likeExamples(replaceContacts(spelled(question), " ", " "));
+    return first && !first.leadsTo.startsWith("@") && first.closeness >= NEARLY_THE_SAME ? first.leadsTo : null;
+  },
+
   async sourcesFor(question: string): Promise<SourceRow[]> {
     const kinds: PublicAletContentKind[] = ["GUIDE", "CLAIM"];
-    const [byWords, byMeaning] = await Promise.all([match(searchGroups(question), kinds, undefined, 10), similar(question, kinds, undefined)]);
-    const found = fuse(byWords, byMeaning).slice(0, 4);
+    // As typed, and with typing mistakes put right: a name the guides do not
+    // know may be spelled correctly, so what was typed counts as well.
+    // Left alone when it is not about Zoiko Mail: "invented" is not "invited".
+    const right = spelled(question);
+    const elsewhere = (await likeExamples(replaceContacts(right, " ", " ")))[0]?.leadsTo === "@none";
+    const other = elsewhere ? null : ((await respell(right)) ?? (right === question ? null : right));
+    const lists = await Promise.all([question, ...(other ? [other] : [])].flatMap((q) => [match(searchGroups(q), kinds, undefined, 10), similar(q, kinds, undefined)]));
+    // The best match of each search always counts: one that only a single
+    // search knows would otherwise lose to four that both half agree on.
+    const alike = await byExample(question, kinds, undefined);
+    const ranked = fuse(alike, ...lists);
+    const best = new Set([...alike.slice(0, 2), ...lists.flatMap((list) => list.slice(0, 1))].map((f) => f.id));
+    // The guide with the most similar known question is never the one left out.
+    const wanted = new Set([...alike.slice(0, 1).map((f) => f.id), ...ranked.filter((f) => best.has(f.id)).map((f) => f.id), ...ranked.map((f) => f.id)]);
+    const kept = new Set([...wanted].slice(0, 4));
+    const found = ranked.filter((f) => kept.has(f.id));
     const rows = await prisma.publicAletContentVersion.findMany({
       where: { ...publicNow(), id: { in: found.map((f) => f.id) } },
       select: { id: true, body: true, publishedAt: true, approvedAt: true, content: { select: { kind: true } } },
@@ -482,6 +551,8 @@ export const publicAletService = {
     return [{ ...content, title, summary, version, versionId: id, kind: "GUIDE", body: contentBodySchema.parse(row.body), setupOff: setupOff(key), publishedAt, approvedAt }];
   },
 
+  notConfirmed,
+
   /** Which of these key@version pairs may still be shown. */
   async current(refs: string[]): Promise<{ current: string[] }> {
     const rows = await prisma.publicAletContentVersion.findMany({
@@ -490,6 +561,15 @@ export const publicAletService = {
     });
     const live = new Set(rows.map((r) => `${r.content.key}@${r.version}`));
     return { current: refs.filter((r) => live.has(r)) };
+  },
+
+  /** Changes whenever something is published, withdrawn or switched off. */
+  async published(): Promise<string> {
+    const [all, off] = await Promise.all([
+      prisma.publicAletContentVersion.aggregate({ where: publicNow(), _count: true, _sum: { version: true }, _max: { publishedAt: true, updatedAt: true } }),
+      disabledSwitches(),
+    ]);
+    return JSON.stringify([all, [...off].sort()]);
   },
 
   stillPublished: (versionIds: string[]) =>
@@ -523,12 +603,17 @@ export const publicAletService = {
 
   /** Every approved plan now in effect. The visitor picks a market first. */
   async plans() {
-    const plans = (await recordsOf("PLAN"))
+    const rows = await recordsOf("PLAN");
+    // A price on screen is asked for again when one ends or another begins.
+    const now = Date.now();
+    const turns = rows.flatMap((row) => [row.expiresAt, new Date(planBodySchema.parse(row.body).effectiveAt)]).filter((d): d is Date => d !== null && d.getTime() > now);
+    const validUntil = turns.length ? new Date(Math.min(...turns.map((d) => d.getTime()))) : null;
+    const plans = rows
       .map((row) => ({ ...planBodySchema.parse(row.body), key: row.content.key, title: row.title, summary: row.summary, version: row.version, publishedAt: row.publishedAt, reviewedAt: row.approvedAt }))
       .filter((p) => new Date(p.effectiveAt) <= new Date());
     // Changes whenever any plan does, so the page can say prices were updated.
     const revision = createHash("sha256").update(JSON.stringify(plans.map((p) => [p.key, p.version]))).digest("hex").slice(0, 12);
-    return { revision, plans };
+    return { revision, validUntil, plans };
   },
 
   /**
@@ -543,7 +628,7 @@ export const publicAletService = {
     const last = health
       ? null
       : await prisma.publicAletContentVersion.findFirst({
-          where: { locale: DEFAULT_LOCALE, status: "PUBLISHED", expiresAt: { lte: new Date() }, content: { kind: "HEALTH" } },
+          where: { ...reviewedHere(), locale: DEFAULT_LOCALE, status: "PUBLISHED", expiresAt: { lte: new Date() }, content: { kind: "HEALTH" } },
           select: { publishedAt: true, body: true },
         });
     const affected = affectedParts(notices);
@@ -552,11 +637,13 @@ export const publicAletService = {
     const notOffered = new Set(named ? healthBodySchema.parse(named.body).components.filter((c) => c.state === "NOT_OFFERED").map((c) => c.id) : []);
     const known = new Map(health ? healthBodySchema.parse(health.body).components.map((c) => [c.id, c.state]) : []);
     const history = await prisma.publicAletContentVersion.findMany({
-      where: { contentId: { in: notices.map((n) => n.content.id) }, locale: DEFAULT_LOCALE, status: { in: ["PUBLISHED", "SUPERSEDED"] } },
+      where: { ...reviewedHere(), contentId: { in: notices.map((n) => n.content.id) }, locale: DEFAULT_LOCALE, status: { in: ["PUBLISHED", "SUPERSEDED"] } },
       orderBy: { version: "desc" },
       select: { contentId: true, body: true, publishedAt: true, version: true },
     });
     return {
+      /** Made to try the chat out, and never to be taken for real news. */
+      sample: env.NODE_ENV !== "production",
       verified: Boolean(health),
       confirmedAt: named?.publishedAt ?? null,
       stale: last !== null,
@@ -568,11 +655,13 @@ export const publicAletService = {
       }),
       notices: notices
         .map((n) => {
-          const { state, components, startsAt, endsAt, estimatedAt, region } = noticeBodySchema.parse(n.body);
+          const { state, components, startsAt, endsAt, estimatedAt, nextUpdateAt, region } = noticeBodySchema.parse(n.body);
           return {
             key: n.content.key,
             type: n.content.topic,
             title: n.title,
+            /** What visitors may notice, in the words that were reviewed. */
+            summary: n.summary,
             state,
             version: n.version,
             finished: FINISHED.includes(state),
@@ -583,6 +672,7 @@ export const publicAletService = {
             startsAt,
             endsAt,
             estimatedAt,
+            nextUpdateAt,
             validUntil: n.expiresAt,
             updates: history
               .filter((h) => h.contentId === n.content.id)
@@ -619,17 +709,17 @@ export const publicAletService = {
       select: publicFields,
     });
     if (row) {
-      return { ...present(row, await disabledSwitches()), setupOff: setupOff(key), incident: await publicAletService.incidentFor([key]) };
+      return { ...present(row, await disabledSwitches()), setupOff: setupOff(key), notConfirmed: (await notConfirmed([key])).has(key), incident: await publicAletService.incidentFor([key]) };
     }
 
     // "Withdrawn" is said only about something the public could already read;
     // an unpublished key looks the same as one that never existed.
     const wasPublic = await prisma.publicAletContentVersion.count({
-      where: { content: { key, kind }, locale: DEFAULT_LOCALE, publishedAt: { not: null } },
+      where: { ...reviewedHere(), content: { key, kind }, locale: DEFAULT_LOCALE, publishedAt: { not: null } },
     });
     if (wasPublic) {
       const named = await prisma.publicAletContentVersion.findFirst({
-        where: { content: { key, kind }, locale: DEFAULT_LOCALE, replacementKey: { not: null } },
+        where: { ...reviewedHere(), content: { key, kind }, locale: DEFAULT_LOCALE, replacementKey: { not: null } },
         orderBy: { version: "desc" },
         select: { replacementKey: true },
       });
@@ -653,7 +743,7 @@ export const publicAletService = {
   async claims() {
     const [before, rows, off] = await Promise.all([
       prisma.publicAletContent.findMany({
-        where: { kind: "CLAIM", versions: { some: { locale: DEFAULT_LOCALE, publishedAt: { not: null } } } },
+        where: { kind: "CLAIM", versions: { some: { ...reviewedHere(), locale: DEFAULT_LOCALE, publishedAt: { not: null } } } },
         select: { topic: true },
       }),
       prisma.publicAletContentVersion.findMany({

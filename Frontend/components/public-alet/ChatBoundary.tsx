@@ -1,6 +1,7 @@
 "use client";
 
 import { Component, type ReactNode } from "react";
+import { used } from "./api";
 import s from "./public-alet.module.css";
 import { t } from "./text";
 
@@ -22,6 +23,7 @@ export class ChatBoundary extends Component<{ children: ReactNode; instead?: Rea
     return { failed: true };
   }
   componentDidCatch() {
+    used("widget_error");
     this.props.onFail?.();
   }
   render() {

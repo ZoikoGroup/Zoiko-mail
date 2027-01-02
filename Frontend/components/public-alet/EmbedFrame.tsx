@@ -32,7 +32,7 @@ export function EmbedFrame() {
     return () => window.removeEventListener("message", onMessage);
   }, []);
 
-  const onState = useCallback((state: { open: boolean; available: boolean }) => {
+  const onState = useCallback((state: { open: boolean; available: boolean; later?: boolean }) => {
     window.parent.postMessage({ source: "zoiko-alet", type: "state", ...state }, "*");
   }, []);
 

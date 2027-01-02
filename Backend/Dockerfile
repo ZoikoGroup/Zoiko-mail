@@ -10,7 +10,7 @@ COPY src ./src
 # The wordmark the invitation email attaches inline. Not compiled, so it has
 # to be carried across explicitly or the email falls back to a text wordmark.
 COPY assets ./assets
-# The public chatbot's search model: one fixed revision, checked by digest.
+# The public chatbot's search model and voice: fixed revisions, checked by digest.
 COPY scripts/fetch-search-model.mjs ./scripts/
 RUN node scripts/fetch-search-model.mjs
 # Supply a dummy DATABASE_URL so prisma generate succeeds during image build

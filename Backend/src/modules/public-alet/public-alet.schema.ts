@@ -11,8 +11,10 @@ import {
   PROVIDERS,
   PUBLIC_LOCALES,
   REPORT_REASONS,
+  RESULTS,
   TEAM_SIZES,
   TOPICS,
+  USAGE_EVENTS,
   type ContentKind,
   type FormField,
 } from "./public-alet.catalog.js";
@@ -123,6 +125,8 @@ export type CapabilityBody = z.infer<typeof capabilityBodySchema>;
 export const NOTICE_STATES: Record<string, string[]> = {
   incident: ["INVESTIGATING", "IDENTIFIED", "MONITORING", "RESOLVED"],
   maintenance: ["PLANNED", "IN_PROGRESS", "COMPLETED", "CANCELLED"],
+  /** News that is neither a fault nor planned work. */
+  information: ["CURRENT", "ENDED"],
 };
 export const noticeBodySchema = z
   .object({
@@ -135,6 +139,8 @@ export const noticeBodySchema = z
     endsAt: instant.nullable().default(null),
     /** Only an estimate the incident team approved. */
     estimatedAt: instant.nullable().default(null),
+    /** When the team has said it will publish again. */
+    nextUpdateAt: instant.nullable().default(null),
   })
   .strict()
   .refine((n) => !n.endsAt || new Date(n.endsAt) > new Date(n.startsAt), { path: ["endsAt"], message: "Must be after the start" });
@@ -268,6 +274,9 @@ export const questionSchema = z
   .strict();
 export type QuestionInput = z.infer<typeof questionSchema>;
 
+/** One sentence of an answer, to be read aloud. Left empty, the voice only gets ready. */
+export const speechSchema = z.object({ text: typed(400) }).strict();
+
 const contentRef = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*@\d{1,6}$/).max(90);
 export const refsSchema = z.object({ refs: z.array(contentRef).min(1).max(200) }).strict();
 
@@ -342,9 +351,14 @@ export function containsSecret(value: unknown): boolean {
   return typeof value === "object" && value !== null && Object.entries(value).some(([key, v]) => !SIGNED.has(key) && containsSecret(v));
 }
 
+/** One thing that happened in the chat, by its name only. */
+export const requestKeyParamsSchema = z.object({ key: z.string().uuid() }).strict();
+export const usageSchema = z.object({ event: z.enum(USAGE_EVENTS) }).strict();
+
 export const submissionParamsSchema = z.object({ submissionId: z.string().uuid() }).strict();
 export const submissionQuerySchema = z.object({ status: z.enum(["NEW", "IN_PROGRESS", "CLOSED"]).optional(), page: z.coerce.number().int().min(1).max(1000).default(1) }).strict();
 export const submissionUpdateSchema = z
-  .object({ status: z.enum(["NEW", "IN_PROGRESS", "CLOSED"]), outcome: z.string().trim().max(500).optional() })
+  .object({ status: z.enum(["NEW", "IN_PROGRESS", "CLOSED"]), outcome: z.string().trim().max(500).optional(), result: z.enum(RESULTS).optional() })
   .strict()
+  .refine((v) => v.status !== "CLOSED" || v.result !== undefined, { path: ["result"], message: "Choose what came of it" })
   .refine((v) => v.status !== "CLOSED" || (v.outcome?.length ?? 0) >= 5, { path: ["outcome"], message: "Say how it was resolved" });

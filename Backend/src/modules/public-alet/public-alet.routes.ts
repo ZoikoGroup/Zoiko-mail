@@ -6,7 +6,7 @@ import { AppError } from "../../common/errors/AppError.js";
 import { ErrorCodes } from "../../common/errors/errorCodes.js";
 import { sendSuccess } from "../../common/utils/response.js";
 import { env } from "../../config/env.js";
-import { GUIDE_TOPIC_IDS, type LinkKey } from "./public-alet.catalog.js";
+import { GUIDE_TOPIC_IDS, type LinkKey, voiceOn } from "./public-alet.catalog.js";
 import { publicAletAnswers } from "./public-alet.answers.js";
 import {
   containsSecret,
@@ -16,13 +16,17 @@ import {
   ratingSchema,
   refsSchema,
   reportSchema,
+  requestKeyParamsSchema,
   requestSchema,
   searchSchema,
+  speechSchema,
   startSessionSchema,
   submitSchema,
+  usageSchema,
 } from "./public-alet.schema.js";
 import { publicAletService } from "./public-alet.service.js";
 import { SESSION_HEADER, guestSessions } from "./public-alet.sessions.js";
+import { say, warmVoice } from "./public-alet.speech.js";
 import { publicAletSubmissions } from "./public-alet.submissions.js";
 
 /**
@@ -82,7 +86,12 @@ const requestKey = (req: Request) => req.header("idempotency-key") ?? "";
 
 export const publicAletRouter = Router();
 
-publicAletRouter.use(limiter(env.PUBLIC_ALET_RATE_LIMIT_MAX));
+// Opening a page and counting have an allowance of their own. Otherwise a busy
+// office would use up the one request without which the chat cannot appear.
+const general = limiter(env.PUBLIC_ALET_RATE_LIMIT_MAX);
+const pages = limiter(env.PUBLIC_ALET_RATE_LIMIT_MAX * 5);
+const totals = limiter(env.PUBLIC_ALET_RATE_LIMIT_MAX);
+publicAletRouter.use((req, res, next) => (req.path === "/config" ? pages : req.path === "/usage" ? totals : general)(req, res, next));
 publicAletRouter.use(express.json({ limit: "24kb" }));
 publicAletRouter.use((_req, res, next) => {
   // A withdrawn answer must not live on in a browser or proxy cache.
@@ -216,10 +225,53 @@ publicAletRouter.post(
   validate(questionSchema),
   asyncHandler(async (req, res) => {
     await publicAletService.assertAnswers();
-    // Stops paying for an answer nobody is waiting for.
-    const gone = new AbortController();
-    res.on("close", () => gone.abort());
-    sendSuccess(res, 200, await publicAletAnswers.ask(token(req), req.body, { key: requestKey(req), requestId: req.requestId, signal: gone.signal }), req.requestId);
+    // A lost connection does not stop it: the visitor can ask what became of it.
+    sendSuccess(res, 200, await publicAletAnswers.ask(token(req), req.body, { key: requestKey(req), requestId: req.requestId }), req.requestId);
+  })
+);
+
+// After a lost connection: still being written, done, or never received.
+publicAletRouter.get(
+  "/answers/by-key/:key",
+  validate(requestKeyParamsSchema, "params"),
+  asyncHandler(async (req, res) => {
+    sendSuccess(res, 200, await publicAletAnswers.outcome(token(req), String(req.params.key)), req.requestId);
+  })
+);
+
+publicAletRouter.delete(
+  "/answers/by-key/:key",
+  validate(requestKeyParamsSchema, "params"),
+  asyncHandler(async (req, res) => {
+    publicAletAnswers.stop(token(req), String(req.params.key));
+    sendSuccess(res, 200, { stopped: true }, req.requestId);
+  })
+);
+
+// One of a fixed list of names, added to the day's total. Nothing about who or what.
+publicAletRouter.post(
+  "/usage",
+  validate(usageSchema),
+  asyncHandler(async (req, res) => {
+    await guestSessions.count(req.body.event);
+    res.status(204).end();
+  })
+);
+
+// Reads one sentence aloud. The text is kept in no log and sent to no one.
+publicAletRouter.post(
+  "/speech",
+  limiter(env.PUBLIC_ALET_SPEECH_RATE_LIMIT_MAX),
+  screen,
+  validate(speechSchema),
+  asyncHandler(async (req, res) => {
+    if (!voiceOn()) throw new AppError("Reading aloud is not available right now.", 503, ErrorCodes.SERVICE_TEMP_UNAVAILABLE);
+    if (!req.body.text) {
+      warmVoice();
+      res.status(204).end();
+      return;
+    }
+    res.type("audio/wav").send(await say(req.body.text));
   })
 );
 

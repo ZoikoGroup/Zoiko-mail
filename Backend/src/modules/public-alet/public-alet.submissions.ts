@@ -7,7 +7,7 @@ import { AppError } from "../../common/errors/AppError.js";
 import { ErrorCodes } from "../../common/errors/errorCodes.js";
 import { SystemMailer } from "../../common/mailer/system-mailer.js";
 import { encrypt } from "../../common/utils/encryption.js";
-import { FORMS, REPORT_REASONS, type FormKind } from "./public-alet.catalog.js";
+import { FORMS, REPORT_REASONS, reviewedHere, type FormKind } from "./public-alet.catalog.js";
 import type { RatingInput, ReportInput, RequestInput, Subject, SubmitInput } from "./public-alet.schema.js";
 import { guestSessions } from "./public-alet.sessions.js";
 import { readAnswerRef, sign } from "./public-alet.signing.js";
@@ -89,7 +89,7 @@ async function contentRefs(token: string, subject: Subject): Promise<{ refs: str
     return { refs: answer.sources, ai: true, digest: answer.digest };
   }
   const known = await prisma.publicAletContentVersion.count({
-    where: { version: subject.version, publishedAt: { not: null }, content: { key: subject.key } },
+    where: { ...reviewedHere(), version: subject.version, publishedAt: { not: null }, content: { key: subject.key } },
   });
   if (!known) throw unknownSubject();
   return { refs: [`${subject.key}@${subject.version}`], ai: false };
@@ -101,6 +101,7 @@ async function plansNamed(refs: string[], db: Prisma.TransactionClient = prisma)
   const now = new Date();
   const rows = await db.publicAletContentVersion.findMany({
     where: {
+      ...reviewedHere(),
       status: "PUBLISHED",
       OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
       content: { kind: "PLAN", key: { in: refs.map((r) => r.split("@")[0]!) } },
@@ -158,6 +159,9 @@ async function save(tx: Prisma.TransactionClient, sessionToken: string, requestI
   });
   return { reference };
 }
+
+/** A note that speaks of harm, leaked data or a break-in goes to the restricted queue first. */
+const SERIOUS = /\b(?:leak(?:ed|s|ing)?|breach(?:ed)?|hack(?:ed|er|ers)?|phish\w*|scam\w*|passwords?|stolen|someone else['’]?s|another (?:person|customer|company)['’]?s?|personal (?:data|information)|private (?:data|information|e-?mails?)|credit card|unsafe|dangerous|threat\w*|abus\w+|malware|virus)\b/i;
 
 export const publicAletSubmissions = {
   /** What the chat window may offer. Forms that are off are simply absent. */
@@ -226,8 +230,9 @@ export const publicAletSubmissions = {
         kind: "REPORT",
         category,
         details: { note, excerpt, writtenByAi: about.ai },
-        priority: reason.priority,
-        restricted: reason.restricted,
+        // What was written can make it more urgent than the reason that was picked.
+        priority: SERIOUS.test(note ?? "") ? 0 : reason.priority,
+        restricted: reason.restricted || SERIOUS.test(note ?? ""),
         contentRefs: about.refs,
         formVersion: reportVersion(),
       });
@@ -257,6 +262,8 @@ export const publicAletSubmissions = {
 
   /** Deletes finished requests and old ratings once the period Privacy set has passed. */
   async deleteOld(): Promise<number> {
+    // Totals of use are compared year on year, and then go.
+    await prisma.publicAletCount.deleteMany({ where: { day: { lt: new Date(Date.now() - 400 * 86_400_000).toISOString().slice(0, 10) } } });
     const days = env.PUBLIC_ALET_RECORD_DAYS;
     if (!days) return 0;
     const before = new Date(Date.now() - days * 86_400_000);

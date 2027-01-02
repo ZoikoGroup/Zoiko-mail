@@ -1929,8 +1929,8 @@ function ReadingPane({
         </div>
       </div>
 
-      {/* Actions, always in reach */}
-      <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border)] bg-[var(--surface)] px-5 py-3">
+      {/* Actions, always in reach. The chat button is in the corner beside them. */}
+      <div data-beside-chat="actions" className="flex flex-wrap items-center gap-2 border-t border-[var(--border)] bg-[var(--surface)] px-5 py-3">
         {view?.folder === "SCHEDULED" && own ? (
           <>
             <button

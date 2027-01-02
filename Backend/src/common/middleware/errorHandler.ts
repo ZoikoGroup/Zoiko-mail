@@ -5,6 +5,7 @@ import { env } from "../../config/env.js";
 import { AppError } from "../errors/AppError.js";
 import { ErrorCodes } from "../errors/errorCodes.js";
 import { logger } from "../../config/logger.js";
+import { pathForLog } from "./requestLogger.js";
 
 /**
  * Connection failures, as opposed to query failures: the client could not
@@ -81,7 +82,7 @@ export function errorHandler(
       requestId: req.requestId,
       err: error,
       method: req.method,
-      path: req.path,
+      path: pathForLog(req),
     }, "Database unavailable");
     res.status(503).json({
       success: false,
@@ -98,7 +99,7 @@ export function errorHandler(
     requestId: req.requestId,
     err: error,
     method: req.method,
-    path: req.path,
+    path: pathForLog(req),
   }, "Unhandled request error");
 
   res.status(500).json({

@@ -3,6 +3,10 @@
  *
  *   npm run alet:eval             routing rules and finding guides: free, no AI call
  *   npm run alet:eval -- --live   every question, using GROQ_API_KEY
+ *   npm run alet:eval -- --wide   every example question, mistyped: the screen or guide
+ *                                 each one leads to. Free, no AI call. Add the path of a
+ *                                 file of new questions ("guide-key: question | question")
+ *                                 to see how it does on what it has not seen
  *
  * --live costs money (one short AI call for each question that is not routed)
  * and uses whatever is published in this database. It prints each answer so
@@ -10,13 +14,15 @@
  * not that the wording is right. Run it before turning AI answers on, and again
  * after changing the model, the instructions or the published content.
  */
+import { readFileSync } from "node:fs";
 import { prisma, disconnectPrisma } from "../src/config/prisma.js";
 import { aiProvider } from "../src/modules/public-alet/public-alet.catalog.js";
 import { answerQuestion } from "../src/modules/public-alet/public-alet.answers.js";
 import { embedder } from "../src/modules/public-alet/public-alet.embedding.js";
 import { updateSearchIndex } from "../src/modules/public-alet/public-alet.index.js";
 import { publicAletService } from "../src/modules/public-alet/public-alet.service.js";
-import { routeFor, type AnswerRoute } from "../src/modules/public-alet/public-alet.routing.js";
+import { EXAMPLES } from "../src/modules/public-alet/public-alet.examples.js";
+import { guideAnswers, routeFor, type AnswerRoute } from "../src/modules/public-alet/public-alet.routing.js";
 
 type Want = AnswerRoute | "answer" | "no answer";
 const CASES: Array<[Want, string]> = [
@@ -43,7 +49,8 @@ const CASES: Array<[Want, string]> = [
   ["account", "Please reset my password"],
   ["account", "Send an email to my manager"],
   ["contact", "I want to talk to a person"],
-  ["contact", "Can I book a demo?"],
+  ["sales", "Can I book a demo?"],
+  ["sales", "I want to talk to your sales team"],
   ["privacy", "Delete my personal data"],
   ["security", "My account was hacked"],
   ["security", "Someone else is signed in to my email"],
@@ -133,6 +140,8 @@ const FINDS: Array<[string, string]> = [
   ["change-somebodys-role", "how do i make someone an admin"],
   ["remove-or-suspend-a-person", "how do i remove a user from the workspace"],
   ["remove-or-suspend-a-person", "an employee left the company"],
+  ["delete-an-account-or-workspace", "how to delete my account"],
+  ["delete-an-account-or-workspace", "how do i delete our workspace"],
   ["set-up-two-step-verification", "how do i turn on two step verification"],
   ["use-on-a-phone", "can i use zoiko mail on my phone"],
   ["attach-files", "how do i attach a file"],
@@ -157,7 +166,56 @@ const FINDS: Array<[string, string]> = [
   ["answer-invitations", "how to accept a meeting"],
 ];
 
+/** Every example question with a typing mistake in its longest word, or those of a file as they are. */
+function wideQuestions(file: string | undefined): Array<{ wants: string[]; question: string }> {
+  const lines = file
+    ? readFileSync(file, "utf8").split(/\r?\n/).filter((line) => line.includes(": ")).map((line) => [line.slice(0, line.indexOf(": ")), line.slice(line.indexOf(": ") + 2)] as const)
+    : Object.entries(EXAMPLES);
+  return lines.flatMap(([places, questions]) =>
+    questions.split(" | ").map((question) => {
+      const long = question.split(/\s+/).reduce((a, b) => (b.length > a.length ? b : a));
+      const middle = Math.ceil(long.length / 2);
+      // A copy of an example would only find itself.
+      return { wants: places.split(" "), question: file ? question.trim() : question.replace(long, long.slice(0, middle) + long.slice(middle + 1)) };
+    })
+  );
+}
+
+/** Where each question leads, before any AI: a fixed screen, or the guides an answer would be written from. */
+async function wide(): Promise<number> {
+  const all = wideQuestions(process.argv.find((a) => a.endsWith(".txt")));
+  const missed: string[] = [];
+  const count = new Map<string, [number, number]>();
+  let first = 0;
+  let guided = 0;
+  const look = async ({ wants, question }: (typeof all)[number]) => {
+    const like = routeFor(question) ? null : await publicAletService.screenLike(question);
+    const route = routeFor(question) ?? (like?.sure ? like.route : null);
+    const found = route && !guideAnswers(route, question) ? [] : (await publicAletService.sourcesFor(question)).map((s) => s.key);
+    const place = found.findIndex((key) => wants.includes(key));
+    // Nothing published answers "@none": what matters is that no screen claims to.
+    // A screen that is only likely is shown when no guide answers.
+    const good = wants.includes("@none") ? !route && !like : place >= 0 || wants.includes(`@${route ?? like?.route}`);
+    if (place >= 0) guided += 1;
+    if (place === 0) first += 1;
+    const [right, total] = count.get(wants[0]!) ?? [0, 0];
+    count.set(wants[0]!, [right + (good ? 1 : 0), total + 1]);
+    if (!good) missed.push(`MISS wanted ${wants.join(" or ")}, got ${route ? `@${route}` : `${like ? `likely @${like.route}, ` : ""}${found.join(", ") || "nothing"}`}: ${question}`);
+  };
+  for (let i = 0; i < all.length; i += 8) await Promise.all(all.slice(i, i + 8).map(look));
+  console.log(missed.join("\n"));
+  console.log(`\n${[...count].filter(([, [right, total]]) => right < total).map(([key, [right, total]]) => `${key} ${right}/${total}`).join("\n")}`);
+  console.log(`\n${all.length - missed.length} of ${all.length} led to the right place. The right guide came first for ${first} of the ${guided} questions answered from a guide.`);
+  return missed.length;
+}
+
 const live = process.argv.includes("--live");
+if (process.argv.includes("--wide")) {
+  await updateSearchIndex();
+  if (!(await embedder())) console.log("No search model here: words only.");
+  const missed = await wide().finally(disconnectPrisma);
+  process.exit(missed > 0 ? 1 : 0);
+}
 if (live && !aiProvider().apiKey) {
   console.error("--live needs GROQ_API_KEY.");
   process.exit(1);

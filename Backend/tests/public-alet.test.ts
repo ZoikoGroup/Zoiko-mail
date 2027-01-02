@@ -1,11 +1,14 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { inspect } from "node:util";
 import request from "supertest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app.js";
 import { env } from "../src/config/env.js";
+import { logger } from "../src/config/logger.js";
 import { prisma } from "../src/config/prisma.js";
-import { searchGroups } from "../src/modules/public-alet/public-alet.service.js";
+import { setEmbedderForTests } from "../src/modules/public-alet/public-alet.embedding.js";
+import { publicAletService, searchGroups } from "../src/modules/public-alet/public-alet.service.js";
 import { createContentSchema } from "../src/modules/public-alet/public-alet.schema.js";
 import { guestSessions } from "../src/modules/public-alet/public-alet.sessions.js";
 import { looksLikeSecret } from "../src/modules/public-alet/secret-screen.js";
@@ -194,6 +197,14 @@ describe("search", () => {
     await search({ query: "microsoft" }, "203.0.113.98").expect(200);
   });
 
+  it("still opens the chat for an address that has used up its other requests", async () => {
+    const from = (path: string) => request(app).get(`${PUBLIC}${path}`).set("X-Forwarded-For", "203.0.113.97");
+    const seen = new Set<number>();
+    for (let i = 0; i <= env.PUBLIC_ALET_RATE_LIMIT_MAX; i += 1) seen.add((await from("/help/topics")).status);
+    expect(seen).toContain(429);
+    await from("/config").expect(200);
+  });
+
   it("answers a malformed or oversized body as a bad request", async () => {
     const send = (body: string) =>
       request(app).post(`${PUBLIC}/help/search`).set("Content-Type", "application/json").send(body);
@@ -236,7 +247,6 @@ describe("finding the right thing", () => {
   });
 
   it("says when each reply was made and never puts a visitor's words in the log", async () => {
-    const { logger } = await import("../src/config/logger.js");
     const lines: unknown[] = [];
     const spies = (["info", "warn", "error", "debug"] as const).map((level) => vi.spyOn(logger, level).mockImplementation(((...a: unknown[]) => void lines.push(a)) as never));
     const reply = await search({ query: "my password is Canary-7731" }, "203.0.113.66").expect(400);
@@ -262,6 +272,122 @@ describe("secret screening", () => {
     "allows %s",
     (text) => expect(looksLikeSecret(text)).toBe(false)
   );
+});
+
+describe("secrets that do not say what they are", () => {
+  // Joined here, so that no scanner takes these made-up values for real ones.
+  const made = (...parts: string[]) => parts.join("");
+  it.each([
+    ["a password with no verb", "password hunter22"],
+    ["a password after a dash", "password - hunter22!"],
+    ["a password in capitals and digits", "password: ABCD1234"],
+    ["a password that starts with an article", "my password is the blue horse 9"],
+    ["a sign-in pair", "login: jane pass: Sunny2024!"],
+    ["a DNS sign-in", "cloudflare dns login admin / Sup3rPass!"],
+    ["a password in Spanish", "mi contraseña es hunter22"],
+    ["a password in French", "mot de passe: soleil99"],
+    ["nothing but a code", " 482913 "],
+    ["nothing but a spaced code", "482 913"],
+    ["a recovery code", "my recovery code is ABCD-EFGH-2345"],
+    ["a list of recovery codes", "recovery codes: k3jd-93kd k2ld-02ks"],
+    ["a Groq key", made("gs", "k_", "a1B2".repeat(12))],
+    ["a GitHub token", made("github", "_pat_", "a1B2".repeat(10))],
+    ["a GitLab token", made("glp", "at-", "a1B2".repeat(5))],
+    ["a Google access token", made("ya", "29.", "a0Af_".repeat(8))],
+    ["a Google refresh token", made("1/", "/0g", "Ab3_".repeat(10))],
+    ["a cloud key in a settings line", made("aws_secret_access", "_key=", "wJal/rXUt7".repeat(4))],
+    ["a client secret", made("client", "_secret=", "abcdEFGH12345678")],
+    ["an address with a password in it", made("https://admin:", "Sup3rPass@dns.example.com")],
+    ["a social security number", "my ssn is 123-45-6789"],
+  ])("stops %s", (_what, text) => expect(looksLikeSecret(text)).toBe(true));
+
+  it.each([
+    "what is a recovery code",
+    "I lost my recovery codes",
+    "where are my backup codes for 2 devices",
+    "how do I change my password",
+    "password reset link expired",
+    "password reset takes 24 hours?",
+    "reset password office365",
+    "how to reset password for ann@example.com",
+    "verification code not arriving after 10 minutes",
+    "is the client secret stored safely?",
+    "sign in / sign up on Windows 11",
+    "connect Gmail / Outlook2019",
+    "we have 25 people and 3 domains",
+    "call me on 2026-12-30 at 10:30",
+    "olvidé mi contraseña",
+    "passwort vergessen",
+    "see https://example.com:8080/help",
+    "is port 993 or 143 right for IMAP?",
+  ])("allows %s", (text) => expect(looksLikeSecret(text)).toBe(false));
+
+  it("allows every sentence of the chatbot's own guides", () => {
+    const refused = STARTER_CONTENT.flatMap((item) => {
+      const { paragraphs = [], steps = [] } = item.body as { paragraphs?: string[]; steps?: string[] };
+      return [item.title, item.summary, ...paragraphs, ...steps].filter(looksLikeSecret);
+    });
+    expect(refused).toEqual([]);
+  });
+
+  it("is quick on long text made to slow it down", () => {
+    for (const part of ["password ", "a", "login / ", "a://a:", "1 ", "recovery code ", "token_", "contraseña es ", "A1-", "from: "]) {
+      const started = performance.now();
+      looksLikeSecret(part.repeat(Math.ceil(20_000 / part.length)));
+      expect(performance.now() - started, part).toBeLessThan(1000);
+    }
+  });
+});
+
+describe("what only a named person may let through", () => {
+  // Outside "test" the real search model would be loaded, and kept for later tests.
+  beforeEach(() => setEmbedderForTests({ id: "none", passages: async () => [], query: async () => Promise.reject(new Error("no model")) }));
+  afterEach(() => {
+    Object.assign(env, original);
+    setEmbedderForTests(null);
+  });
+
+  it("shows nothing in production that nobody approved, wherever it is read", async () => {
+    const guide = await seedPublished();
+    const claim = await seedPublished({ kind: "CLAIM", topic: "privacy" });
+    await request(app).get(`${PUBLIC}/help/articles/${guide.key}`).expect(200);
+    env.NODE_ENV = "production";
+    await request(app).get(`${PUBLIC}/help/articles/${guide.key}`).expect(404);
+    expect((await search({ query: "microsoft" }).expect(200)).body.data.results).toEqual([]);
+    expect(JSON.stringify((await request(app).get(`${PUBLIC}/claims`).expect(200)).body.data)).not.toContain(claim.key);
+    expect(JSON.stringify((await request(app).get(`${PUBLIC}/help/topics/connections`)).body)).not.toContain(guide.key);
+
+    const approved = await seedPublished({}, { approvedByUserId: "00000000-0000-4000-8000-000000000001", approvedAt: new Date() });
+    await request(app).get(`${PUBLIC}/help/articles/${approved.key}`).expect(200);
+    expect((await search({ query: "microsoft" }).expect(200)).body.data.results.map((g: { key: string }) => g.key)).toEqual([approved.key]);
+  });
+});
+
+describe("what is written to the server's log", () => {
+  it("never holds what a visitor typed, in an address, a body or an error", async () => {
+    const canary = "canary-7f3a-typed-by-a-visitor";
+    const lines: unknown[] = [];
+    const spies = (["info", "warn", "error", "debug"] as const).map((level) => vi.spyOn(logger, level).mockImplementation(((...args: unknown[]) => void lines.push(args)) as never));
+    try {
+      await request(app).get(`${PUBLIC}/help/articles/${canary}`);
+      await request(app).get(`${PUBLIC}/help/topics/${canary}`);
+      await request(app).get(`${PUBLIC}/links/${canary}`);
+      await request(app).get(`${PUBLIC}/${canary}?q=${canary}`);
+      await request(app).get(`/API/v1/Public/Alet/help/articles/${canary}`);
+      await search({ query: canary });
+      await search({ query: `my password is ${canary}1` }).expect(400);
+      // A fault inside a route is logged with its address too.
+      const broken = vi.spyOn(publicAletService, "guide").mockRejectedValue(new Error("broken"));
+      await request(app).get(`${PUBLIC}/help/articles/${canary}`).expect(500);
+      broken.mockRestore();
+    } finally {
+      spies.forEach((spy) => spy.mockRestore());
+    }
+    const written = inspect(lines, { depth: 8 });
+    expect(written).toContain("Unhandled request error");
+    expect(written).toContain("/api/v1/public/alet/help/articles/:");
+    expect(written).not.toContain(canary);
+  });
 });
 
 describe("links and getting started", () => {
@@ -441,8 +567,18 @@ describe("isolation of the chat window", () => {
     for (const file of files) {
       const source = readFileSync(resolve(dir, file), "utf8");
       const imports = [...source.matchAll(/(?:from|import\()\s*"([^"]+)"/g)].map((m) => m[1]!);
-      expect(imports.filter((path) => !path.startsWith("./") && !allowed.has(path)), file).toEqual([]);
-      expect(source, file).not.toMatch(/localStorage|sessionStorage|document\.cookie|indexedDB/);
+      // The part that places the chat in the app reads who is signed in, to keep
+      // each person's history apart. Only that id goes on to the chat itself.
+      const mount = file === "PublicAletMount.tsx" ? ["@/lib/auth-storage"] : [];
+      if (mount.length) {
+        expect(source.match(/getAccessToken\(\)/g)).toEqual(["getAccessToken()"]);
+        expect(source).toContain("personOf(getAccessToken())");
+        for (const [tag] of source.matchAll(/<PublicAlet\b[^>]*>/g)) expect(tag).not.toMatch(/token/i);
+      }
+      expect(imports.filter((path) => !path.startsWith("./") && !allowed.has(path) && !mount.includes(path)), file).toEqual([]);
+      // Only the kept conversations use the browser's storage, and nothing else of the app's.
+      if (file === "history.ts") expect(source).not.toMatch(/sessionStorage|document\.cookie|indexedDB|token/i);
+      else expect(source, file).not.toMatch(/localStorage|sessionStorage|document\.cookie|indexedDB/);
     }
   });
 
@@ -550,7 +686,7 @@ describe("doing something once", () => {
     };
     await expect(send({}, failing)).rejects.toThrow("lost connection");
     expect(await made()).toBe(0);
-    expect(await guestSessions.outcome(token, KEY_ONE)).toEqual({ saved: false, receipt: null });
+    expect(await guestSessions.outcome(token, KEY_ONE)).toEqual({ progress: null, saved: false, receipt: null });
     expect((await send()).repeated).toBe(false);
   });
 

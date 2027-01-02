@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "../../config/prisma.js";
 import { logger } from "../../config/logger.js";
-import { embedder } from "./public-alet.embedding.js";
+import { embedder, likeExamples } from "./public-alet.embedding.js";
 import { contentBodySchema, type ContentBody } from "./public-alet.schema.js";
 
 /**
@@ -71,5 +71,6 @@ export function updateSearchIndex(): Promise<number> {
 
 /** For callers that must not wait or fail: search by words covers the gap. */
 export function updateSearchIndexSoon(): void {
+  void likeExamples("hello"); // makes them ready, so the first visitor does not wait
   updateSearchIndex().catch((error: unknown) => logger.error({ err: error }, "Public chatbot: the search index could not be updated"));
 }

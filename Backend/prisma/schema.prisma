@@ -3285,6 +3285,8 @@ model PublicAletSubmission {
   createdAt       DateTime                   @default(now()) @map("created_at")
   closedAt        DateTime?                  @map("closed_at")
   outcome         String?
+  /// FIXED, ANSWERED, NO_CHANGE, DUPLICATE or INVALID, once closed.
+  result          String?
   handledByUserId String?                    @map("handled_by_user_id") @db.Uuid
 
   @@index([status, priority, createdAt])
@@ -3309,6 +3311,17 @@ model PublicAletUsage {
   questions Int    @default(0)
 
   @@map("public_alet_usage")
+}
+
+/// How often each part of the public chatbot was used on a day. Totals only:
+/// no visitor, session, page or words.
+model PublicAletCount {
+  day   String
+  event String
+  total Int    @default(0)
+
+  @@id([day, event])
+  @@map("public_alet_counts")
 }
 
 enum PublicAletSubmissionKind {

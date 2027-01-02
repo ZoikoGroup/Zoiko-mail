@@ -24,6 +24,21 @@ const CHANGE = /^(?:(?:please|can you|could you|now|ok|okay|and|but)[\s,]+)*(?:m
 
 export const wantsWriting = (question: string, draft: string | null): boolean => (WRITING.test(question) && !USING_MAIL.test(question)) || (draft !== null && CHANGE.test(question));
 
+/**
+ * Wants the words of an email, such as one for sick leave. The public chat
+ * writes none, and says so. Narrower than the above: "I need an email for my
+ * team" may be about an address.
+ */
+const TEXT = String.raw`(?:e-?mails?|mails?|letters?|messages?|applications?)`;
+const WANTS_TEXT = new RegExp(
+  [
+    String.raw`\b(?:write|writing|draft|compose|prepare|word|phrase)\b(?:\s+\S+){0,6}?\s+(?:${TEXT}|reply)\b.*\b(?:for|about|asking|requesting|regarding|saying|telling|informing|explaining|because|to\s+(?:my|our|a|an|the|his|her|their))\b`,
+    String.raw`(?:^|\b(?:write|draft|compose|prepare|need|want|give|create|make|generate|suggest|send|ask)\b.{0,40}\s)(?:(?:sick|medical|annual|casual|maternity|paternity)\s+)?(?:leave|sick|resignation|apology|complaint|absence|farewell|thank[\s-]?you)\s+${TEXT}\b`,
+  ].join("|"),
+  "i"
+);
+export const wantsText = (question: string): boolean => WANTS_TEXT.test(question) && !USING_MAIL.test(question) && !/\b(?:alet|support|sales)\b/i.test(question);
+
 export const HELPER = `You are Alet, a writing and work assistant in the public chat of the Zoiko Mail app. Answer the person's question directly and completely, the way a capable assistant would.
 
 You help with:

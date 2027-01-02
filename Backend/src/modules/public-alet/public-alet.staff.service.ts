@@ -4,7 +4,7 @@ import { AppError } from "../../common/errors/AppError.js";
 import { ErrorCodes } from "../../common/errors/errorCodes.js";
 import { env } from "../../config/env.js";
 import { decrypt } from "../../common/utils/encryption.js";
-import { CAPABILITY_IDS, COMPONENTS, DEFAULT_LOCALE, FEATURE_SWITCHES, FORM_KINDS, LINK_KEYS, MOVE_GOALS, ONBOARDING_ROUTES, PROBLEM_ROUTES, PROVIDERS, SCREENS, TOPICS, aiConfigured, type ContentKind } from "./public-alet.catalog.js";
+import { CAPABILITY_IDS, COMPONENTS, DEFAULT_LOCALE, FEATURE_SWITCHES, FORM_KINDS, LINK_KEYS, MOVE_GOALS, ONBOARDING_ROUTES, PROBLEM_ROUTES, PROVIDERS, SCREENS, TOPICS, USAGE_EVENTS, aiConfigured, countsOn, reviewedHere, type ContentKind } from "./public-alet.catalog.js";
 import { checkedBody, type ContentBody, type CreateContentInput, type WordingInput } from "./public-alet.schema.js";
 import { updateSearchIndexSoon } from "./public-alet.index.js";
 import { canStore } from "./public-alet.submissions.js";
@@ -82,6 +82,7 @@ const submissionView = {
   createdAt: true,
   closedAt: true,
   outcome: true,
+  result: true,
 } satisfies Prisma.PublicAletSubmissionSelect;
 
 async function audit(
@@ -128,7 +129,7 @@ async function transition(
 
 export const publicAletStaffService = {
   async overview() {
-    const [versions, switches, audits, readiness] = await Promise.all([
+    const [versions, switches, audits, readiness, used] = await Promise.all([
       prisma.publicAletContentVersion.findMany({
         ...versionView,
         orderBy: [{ content: { kind: "asc" } }, { content: { topic: "asc" } }, { content: { key: "asc" } }, { version: "desc" }],
@@ -137,6 +138,7 @@ export const publicAletStaffService = {
       prisma.publicAletSwitch.findMany({ orderBy: { key: "asc" } }),
       prisma.publicAletAuditEvent.findMany({ orderBy: { createdAt: "desc" }, take: 50 }),
       publicAletStaffService.readiness(),
+      prisma.publicAletCount.groupBy({ by: ["event"], where: { day: { gte: new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10) } }, _sum: { total: true } }),
     ]);
     const people = await prisma.appUser.findMany({
       where: { id: { in: [...new Set(audits.flatMap((a) => a.actorUserId ?? []))] } },
@@ -149,6 +151,8 @@ export const publicAletStaffService = {
       switches,
       audits: audits.map((a) => ({ ...a, actor: a.actorUserId ? (who.get(a.actorUserId) ?? null) : null })),
       readiness,
+      /** The last 30 days, in the order things happen in the chat. */
+      usage: { on: countsOn(), totals: USAGE_EVENTS.map((event) => ({ event, total: used.find((u) => u.event === event)?._sum.total ?? 0 })) },
       topics: TOPICS,
       providers: PROVIDERS,
       components: COMPONENTS,
@@ -164,7 +168,7 @@ export const publicAletStaffService = {
     const soon = new Date(now.getTime() + 14 * 86_400_000);
     const live = { status: "PUBLISHED" as const, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] };
     const [published, unreviewed, expiring, lapsing, waiting, off] = await Promise.all([
-      prisma.publicAletContent.findMany({ where: { versions: { some: live } }, select: { key: true, kind: true } }),
+      prisma.publicAletContent.findMany({ where: { versions: { some: { ...live, ...reviewedHere() } } }, select: { key: true, kind: true } }),
       prisma.publicAletContentVersion.count({ where: { ...live, approvedByUserId: null } }),
       prisma.publicAletContentVersion.count({
         where: { status: "PUBLISHED", expiresAt: { lte: soon }, content: { kind: { in: ["GUIDE", "CLAIM", "PLAN", "CAPABILITY"] } } },
@@ -202,7 +206,7 @@ export const publicAletStaffService = {
       { label: "Plans", ok: count("PLAN") > 0, detail: count("PLAN") ? `${count("PLAN")} published` : "None, so visitors are told no price can be verified" },
       { label: "Service status", ok: count("HEALTH") > 0, detail: count("HEALTH") ? "Current" : "Not confirmed, so visitors are told it can't be verified" },
       { label: "Provider support", ok: count("CAPABILITY") > 0, detail: count("CAPABILITY") ? `${count("CAPABILITY")} published` : "None, so every provider shows as not verified" },
-      { label: "Reviewed wording", ok: unreviewed === 0, detail: unreviewed ? `${unreviewed} visible items were never reviewed` : "Everything visible was approved" },
+      { label: "Reviewed wording", ok: unreviewed === 0, detail: unreviewed ? `${unreviewed} published items were never reviewed${env.NODE_ENV === "production" ? ", so visitors cannot see them" : ""}` : "Everything visible was approved" },
       { label: "Review dates", ok: expiring === 0, detail: expiring ? `${expiring} items have expired or expire within 14 days` : "None due within 14 days" },
       { label: "Status dates", ok: lapsing === 0, detail: lapsing ? `${lapsing} status or notice records have lapsed or lapse soon` : "Nothing about to lapse" },
       { label: "Requests waiting", ok: waiting === 0, detail: waiting ? `${waiting} not opened yet` : "None" },
@@ -247,7 +251,7 @@ export const publicAletStaffService = {
     });
   },
 
-  async updateSubmission(id: string, input: { status: "NEW" | "IN_PROGRESS" | "CLOSED"; outcome?: string | undefined }, actor: StaffActor) {
+  async updateSubmission(id: string, input: { status: "NEW" | "IN_PROGRESS" | "CLOSED"; outcome?: string | undefined; result?: string | undefined }, actor: StaffActor) {
     const full = await isPublisher(actor);
     return prisma.$transaction(async (tx) => {
       const row = await tx.publicAletSubmission.findUnique({ where: { id } });
@@ -256,7 +260,7 @@ export const publicAletStaffService = {
       await audit(tx, actor, `REQUEST_${input.status}`, { contentKey: row.reference });
       return tx.publicAletSubmission.update({
         where: { id },
-        data: { status: input.status, handledByUserId: actor.userId, closedAt: closing ? new Date() : null, outcome: closing ? input.outcome! : null },
+        data: { status: input.status, handledByUserId: actor.userId, closedAt: closing ? new Date() : null, outcome: closing ? input.outcome! : null, result: closing ? (input.result ?? null) : null },
         select: submissionView,
       });
     });

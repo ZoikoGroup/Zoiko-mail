@@ -6,11 +6,11 @@ The chatbot is off unless `PUBLIC_ALET_ENABLED=true` is set for the API.
 
 1. Add `PUBLIC_ALET_ENABLED=true` to `Backend/.env`.
 2. In `Backend`, run `npx prisma migrate deploy`.
-3. In `Backend`, run `npm run alet:import -- --demo`. This shows the draft wording without review, and works on a local database only.
-4. In `Backend`, run `npm run alet:model` once. It downloads the search model (about 35 MB).
+3. In `Backend`, run `npm run alet:import -- --demo`. This shows the draft wording without review, and works on a local database only. With `NODE_ENV=production` the API never shows wording that nobody approved, however it got into the database.
+4. In `Backend`, run `npm run alet:model` once. It downloads the search model (about 35 MB) and the voice that reads answers aloud (about 95 MB).
 5. Start the API and the web app as usual, then open `http://localhost:3000` while signed out.
 
-The button appears on the welcome page (`/`, for visitors who are not signed in), `/help`, `/privacy`, `/terms`, `/accessibility` and the sign-in pages (`/login`, `/login/admin`). On a phone's sign-in page it sits below the form, so it never covers it. It is not in the signed-in mail app, which has its own Alet, or on the steps after a password, such as codes, invitations and choosing a workspace.
+The button appears on the welcome page (`/`, for visitors who are not signed in), `/help`, `/privacy`, `/terms`, `/accessibility` and the sign-in pages (`/login`, `/login/admin`). On a phone's sign-in page it sits below the form, so it never covers it. After sign-in it is on the dashboard and the mail, owner and admin pages, also on `/mail/alet` beside Alet AI's own chat. It is the same public chat there: it is given no sign-in token and cannot open a mailbox. Each person's history is kept apart in their browser. The open window is 360 to 440 pixels wide and at most 760 high, and ends below the page's own top bar; on a phone it fills the screen.
 
 ## Approve the wording
 
@@ -32,23 +32,30 @@ The button appears on the welcome page (`/`, for visitors who are not signed in)
 | `PUBLIC_ALET_PRICING_URL` | API | Optional https page. Without it, the chat says prices are not published |
 | `PUBLIC_ALET_PRIVACY_EMAIL` | API | Optional. Privacy contact shown in the chat. Without it, the support address is shown |
 | `PUBLIC_ALET_STATUS_URL` | API | Optional https address of a public status page. Without it, no link is shown |
+| `PUBLIC_ALET_PRODUCT_URL` | API | Optional https address of the official product page. Without it, no link is shown |
+| `PUBLIC_ALET_CONTACT_URL` | API | Optional https address of the official contact page. Without it, no link is shown |
+| `PUBLIC_ALET_ABUSE_URL` | API | Optional https address for reporting abuse or a security weakness. Without it, no link is shown |
 | `PUBLIC_ALET_SESSION_MINUTES` | API | How long a guest session lasts, from 5 to 1440. **No default:** Privacy decides it. Without it, no session is created and the chat works as normal |
 | `PUBLIC_ALET_FORMS` | API | Request forms to show: any of `support,security,sales,privacy`. The sales form also needs `PUBLIC_ALET_SALES_EMAIL` |
 | `PUBLIC_ALET_FEEDBACK_ENABLED` | API | Ratings and problem reports |
 | `PUBLIC_ALET_MARKETING_OPT_IN` | API | Adds a separate, unticked product-updates choice to the sales form |
 | `PUBLIC_ALET_NOTICE_VERSION` | API | Version of the privacy notice a visitor agrees under. Saved with each request |
+| `PUBLIC_ALET_NOTICE_DATE` | API | Optional. The day that notice took effect, such as 2027-01-31 |
 | `PUBLIC_ALET_RECORD_DAYS` | API | Days a request is kept after it is closed. **No default:** Privacy decides it |
 | `PUBLIC_ALET_AI_ENABLED` | API | AI answers, written by Groq only. Needs `GROQ_API_KEY`; nothing is ever sent to OpenAI |
 | `GROQ_API_KEY` | API | Used only by this chatbot. Groq's free plan is enough |
 | `GROQ_MODEL` | API | `openai/gpt-oss-120b` by default, an open model that runs on Groq, not on OpenAI. It must support strict structured output: `openai/gpt-oss-20b` does, the Llama models do not |
 | `GROQ_SPARE_MODEL` | API | `qwen/qwen3.8-27b,openai/gpt-oss-20b` by default. Tried in this order while `GROQ_MODEL` is over its limit, because Groq counts each model by itself |
-| `PUBLIC_ALET_WRITING_HELP` | API | On by default, but no page uses it now. It lets the API write emails and answer everyday questions from the AI's own knowledge, which the chat inside the mail app did before it was removed. The website chat never asks for it. `false` switches it off |
+| `PUBLIC_ALET_VOICE_ENABLED` | API | Speaking a question and having answers read aloud. Left out, it is on for development and off in production. Set it to `true` there once Privacy has approved the wording: the browser turns speech into text and may send the sound to its maker, while Zoiko Mail receives only the words. Firefox has no microphone button. Answers are read by one female voice (Kokoro, `af_heart`) that runs on this server in a process of its own, so their text goes to no one. It uses about 500 MB of memory while in use, given back after 15 quiet minutes. Without its files the visitor's browser reads with the clearest female voice it has |
+| `PUBLIC_ALET_USAGE_COUNTS` | API | Daily totals of which parts of the chat are used, from a fixed list of names. They hold no words, session or address. Left out, they are on for development and off in production. Set it to `true` there once Privacy has approved them. Totals are deleted after 400 days |
+| `PUBLIC_ALET_SPEECH_RATE_LIMIT_MAX` | API | Sentences read aloud per address in each window, 60 if left out |
+| `PUBLIC_ALET_WRITING_HELP` | API | Off, and never available in production. No page uses it. It lets the API write emails and answer everyday questions from the AI's own knowledge, without a published source, which the chat inside the mail app did before it was removed |
 | `PUBLIC_ALET_AI_DAILY_LIMIT` | API | Most AI questions a day for all visitors, 500 by default |
 | `PUBLIC_ALET_AI_SESSION_LIMIT` | API | Most questions in one chat, 20 by default |
 | `PUBLIC_ALET_AI_ADDRESS_LIMIT` | API | Most AI questions a day from one address, 60 by default |
 | `PUBLIC_ALET_SUBMIT_DAILY_LIMIT` | API | Most a day for all visitors, 300 by default. Counted separately for each form, and for reports |
 | `PUBLIC_ALET_SUBMIT_RATE_LIMIT_MAX` | API | Most submissions a minute from one address, 10 by default |
-| `ALET_EMBED_ORIGINS` | Web app, **when it is built** | Websites allowed to show the chat, separated by commas |
+| `ALET_EMBED_ORIGINS` | Web app, **when it is built** | Websites allowed to show the chat, separated by commas. In development every port of this computer is allowed as well |
 
 Forms, ratings and AI answers all need `PUBLIC_ALET_SESSION_MINUTES` and `PUBLIC_ALET_NOTICE_VERSION`. Forms and ratings also need `PUBLIC_ALET_RECORD_DAYS` and `ENCRYPTION_KEY`. The API refuses to start if one is missing.
 
@@ -57,6 +64,10 @@ The staff page's **What is on and what is missing** table shows the state of eac
 ## Guest sessions
 
 When a session length is set, opening the chat creates a random code. The database keeps a hash of the code, the language, two times and a count of questions, and nothing about the visitor. Clearing the chat deletes the record. Expired records are deleted within about a minute.
+
+Conversations are kept in the visitor's own browser (`zoiko-alet-history` in local storage, followed by the person's id after sign-in) for one year after their last question, at most 200 of them. The API never receives them to keep. Forms, unsent words, searches and session codes are not written down. An older answer is shown only if the guides it came from are still published. **End and clear** deletes them all. The privacy notice must be approved with this in it before launch. The length is `HISTORY_DAYS` in `Frontend/components/public-alet/history.ts`.
+
+A question whose connection is lost is still answered. For five minutes, the same session can ask what became of it, and the chat does that before it sends the question again. Pressing Stop does end it. Nothing is written to the database for this.
 
 ## Requests and reports
 
@@ -90,6 +101,8 @@ Before turning it on:
 3. Set the key in a test environment with the approved wording, and run `npm run alet:eval -- --live`. It costs a little money. Read every answer it prints.
 4. Set a spending limit at the provider too.
 
+A question that was already answered in the last day, by anybody, gets the same answer without asking the provider again. These answers are in memory only, at most 500. The question is not kept: its place is a code made with a secret that is new each time the API starts. Publishing, withdrawing or switching off anything makes every kept answer unused, and replies from the mail app's writing helper are never kept.
+
 `npm run alet:eval` without `--live` is free and checks the routing rules only.
 
 ### How an answer is made (RAG)
@@ -102,7 +115,7 @@ Before turning it on:
 
 Searching by meaning uses a small model that runs inside the API, so no question is sent anywhere to be searched for. Its index, `public_alet_search_passages`, holds published guides and trust statements only: the database refuses anything else, and removes passages when an item is withdrawn or replaced. The API updates it when something is published, at start-up and every minute. Without the model files, search works by words only. The Docker image already contains them. Allow about 200 MB more memory for the API.
 
-`npm run alet:eval` shows, without using AI, whether reworded questions find the right guide.
+`npm run alet:eval` shows, without using AI, whether reworded questions find the right guide. `npm run alet:eval -- --wide` does the same for every example question in `public-alet.examples.ts` (about 1,250), each with a typing mistake. Those examples help to choose a guide or a fixed screen; they are never shown, never sent to the AI and never a source of a fact. Add the questions visitors really ask there. To see how the chatbot does on questions it has not seen, add the path of a text file of new ones to the command.
 
 When no model can answer, the chat replies with the matching part of the closest published guide, word for word.
 

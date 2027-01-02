@@ -3,14 +3,16 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import dynamic from "next/dynamic";
 import { createPortal } from "react-dom";
-import { ArrowLeft, ArrowRight, Minus, X } from "lucide-react";
-import { AletError, aletApi, newKey, type AletConfig } from "./api";
+import { ArrowLeft, ArrowRight, Menu, Mic, Minus, Moon, Square, Sun, X } from "lucide-react";
+import { AletError, aletApi, newKey, setCounting, used, type AletConfig } from "./api";
 import { HelpLink } from "./ChatBoundary";
 import { looksLikeSecret } from "./secret-screen";
-import { Out, type Preferences, type Turn, type View, type ViewContext } from "./parts";
+import { Out, type PastChat, type Preferences, type Turn, type View, type ViewContext } from "./parts";
 import s from "./public-alet.module.css";
+import { MAX_CHATS, answerToKeep, clearHistory, onHistoryCleared, readHistory, readTheme, saveHistory, saveTheme, type StoredChat } from "./history";
 import { smallTalk } from "./small-talk";
 import { t } from "./text";
+import { canListen, listen, readyVoice, stopReading, type Listening } from "./voice";
 
 // The screens are most of the chat, so they are only fetched when somebody is
 // about to open it.
@@ -28,6 +30,52 @@ interface Entry {
   scroll: number;
   /** What was in use when the visitor went on from here. */
   from?: string;
+}
+
+/** Everything a conversation needs to carry on where it was left. */
+interface Kept extends PastChat {
+  /** The same in every tab and after a reload, unlike `id`. */
+  uid: string;
+  stack: Entry[];
+  turns: Turn[];
+  about: Turn["guide"];
+  draft: string;
+  saved: Map<string, unknown>;
+}
+/** Screens whose opening is counted, where the server allows that. */
+const COUNTED: Partial<Record<View["name"], string>> = {
+  topic: "topic_open", guide: "guide_open", plans: "plans_open", status: "status_open", moving: "moving_open", start: "start_open",
+  problems: "problem_open", contact: "contact_open", request: "form_start", report: "report_start",
+};
+/** They can make words read differently from what is sent, so they are taken out first. */
+// eslint-disable-next-line no-control-regex
+const HIDDEN = /[\u0000-\u0009\u000B-\u001F\u007F-\u009F\u200B\u200E\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g;
+
+/** Screens about the chat itself, which are not part of a conversation. */
+const ASIDE = ["menu", "settings", "privacy", "clear"];
+
+/** Whether a question only makes sense after the one before it. */
+const followsOn = (question: string) =>
+  /^(?:and|or|but|so|also|then|ok|okay|what about|how about|what if)\b/i.test(question) || /\b(?:it|its|that|this|those|these|they|them|their|he|she|him|his|her|one|ones)\b/i.test(question) || /^who\s+(?:do|should|can)\s+i\s+ask\b/i.test(question) || question.split(/\s+/).length <= 2;
+
+/** What a conversation is called: its first real question, or what was searched for. */
+function titleOf(stack: Entry[], turns: Turn[], saved: Map<string, unknown>): string | null {
+  const asked = (turns.find((x) => !smallTalk(x.question)) ?? turns[0])?.question;
+  const searched = stack.map((x) => x.view).find((v): v is Extract<View, { name: "results" }> => v.name === "results")?.query;
+  if (asked || searched) return (asked ?? searched)!;
+  // A form somebody began is worth going back to, even from the first screen.
+  const begun = Array.from(saved.keys()).some((key) => /^(?:sending|reporting):/.test(key));
+  return begun || stack.some((x) => x.view.name !== "welcome" && !ASIDE.includes(x.view.name)) ? t.menu.untitled : null;
+}
+
+/** The part of a conversation that outlives the page: its answered questions. */
+function toStore(uid: string, title: string | null, turns: Turn[], saved: Map<string, unknown>): StoredChat | null {
+  const kept = turns.flatMap(({ id, question, guide, earlier, at }) => {
+    const answer = saved.get(`answer:${id}`) as { type?: string } | undefined;
+    // An email written to order may hold private words.
+    return answer && answer.type !== "HELP" ? [{ question, guide, earlier, at, answer: answerToKeep(answer) }] : [];
+  });
+  return title && kept.length > 0 ? { uid, title, at: kept[kept.length - 1]!.at, turns: kept } : null;
 }
 
 /** The boxes a visitor can leave a screen from, and come back to. */
@@ -58,7 +106,8 @@ function landing(area: HTMLElement, from: string | undefined): HTMLElement | nul
 export interface FrameBridge {
   /** Whether the page around the frame is phone sized; the frame cannot tell. */
   sheet: boolean;
-  onState: (state: { open: boolean; available: boolean }) => void;
+  /** "later": it could not start yet, and goes on trying. */
+  onState: (state: { open: boolean; available: boolean; later?: boolean }) => void;
 }
 
 /**
@@ -69,7 +118,7 @@ export interface FrameBridge {
  * With a `frame` it is running inside another website through
  * public/alet-widget.js.
  */
-export default function PublicAlet({ frame, inlineOnPhones, inApp }: { frame?: FrameBridge; /** The button follows the page on a phone, instead of floating over it. */ inlineOnPhones?: boolean; /** Inside the mail app, which has its own pop-ups and phone buttons. */ inApp?: boolean }) {
+export default function PublicAlet({ frame, inlineOnPhones, inApp, person }: { frame?: FrameBridge; /** The button follows the page on a phone, instead of floating over it. */ inlineOnPhones?: boolean; /** Inside the mail app, which has its own pop-ups and phone buttons. */ inApp?: boolean; /** Whose history it is, inside the mail app. It is used in this browser only. */ person?: string }) {
   const framed = Boolean(frame);
   const [config, setConfig] = useState<AletConfig | null>(null);
   const [failed, setFailed] = useState(false);
@@ -86,11 +135,37 @@ export default function PublicAlet({ frame, inlineOnPhones, inApp }: { frame?: F
   const [status, setStatus] = useState("");
   const [sent, setSent] = useState(false);
   const [prefs, setPrefs] = useState<Preferences>(PLAIN);
+  // Chosen in the header and remembered in this browser. Inside the mail app,
+  // the chat follows the app's own theme until another one is chosen here.
+  const [theme, setTheme] = useState<"dark" | "light" | null>(null);
+  const [appDark, setAppDark] = useState(false);
+  const dark = theme ? theme === "dark" : appDark;
+  useEffect(() => {
+    const kept = readTheme(inApp);
+    if (kept) setTheme(kept);
+    if (!inApp) return;
+    const page = document.documentElement;
+    const follow = () => setAppDark(page.classList.contains("dark"));
+    follow();
+    const watch = new MutationObserver(follow);
+    watch.observe(page, { attributes: true, attributeFilter: ["class"] });
+    return () => watch.disconnect();
+  }, [inApp]);
+  const switchTheme = () => {
+    // Back to the theme it would have anyway: it follows that one again.
+    const next = !dark === appDark ? null : dark ? "light" : "dark";
+    setTheme(next);
+    saveTheme(next, inApp);
+  };
   // Bumped by "End and clear": everything below remounts, so a reply still on
   // its way belongs to a chat that no longer exists.
   const [generation, setGeneration] = useState(0);
+  /** Earlier conversations, newest first. */
+  const [chats, setChats] = useState<Kept[]>([]);
 
   const saved = useRef(new Map<string, unknown>());
+  /** Which conversation is open. */
+  const uid = useRef("");
   // The guest session, in memory only: null on failure, because help must work
   // without one.
   const session = useRef<Promise<string | null> | null>(null);
@@ -100,8 +175,11 @@ export default function PublicAlet({ frame, inlineOnPhones, inApp }: { frame?: F
   const scroller = useRef<HTMLDivElement>(null);
   const launcher = useRef<HTMLButtonElement>(null);
   const settings = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const waiting = useRef<Turn | null>(null);
+  /** What was last written to this browser. */
+  const written = useRef("");
   /** The button in the frame around the screens that focus goes back to. */
   const returnTo = useRef<HTMLElement | null>(null);
   const footerPrivacy = useRef<HTMLButtonElement>(null);
@@ -119,6 +197,8 @@ export default function PublicAlet({ frame, inlineOnPhones, inApp }: { frame?: F
       .config(signal)
       .then((c) => {
         if (signal?.aborted) return;
+        setFailed(false);
+        setCounting(Boolean(c.counts));
         // Inside the mail app the reader is signed in already.
         setConfig(inApp ? { ...c, links: { ...c.links, signIn: null } } : c);
         if (!c.enabled) setOpen(false);
@@ -126,10 +206,11 @@ export default function PublicAlet({ frame, inlineOnPhones, inApp }: { frame?: F
       })
       .catch(() => {
         // One that is already running keeps what it knew. One that cannot
-        // start leaves a plain link; the website's loader has its own.
+        // start leaves a plain link until it can; the website's loader has
+        // its own.
         if (signal?.aborted || known.current) return;
         setFailed(true);
-        onState.current?.({ open: false, available: false });
+        onState.current?.({ open: false, available: false, later: true });
       });
   }, [inApp]);
   const known = useRef(false);
@@ -141,6 +222,31 @@ export default function PublicAlet({ frame, inlineOnPhones, inApp }: { frame?: F
     read(controller.signal);
     return () => controller.abort();
   }, [read]);
+
+  // One failed request must not cost a visitor the chat: soon at first, then
+  // once a minute, and at once when they are back online or on this page.
+  const tries = useRef(0);
+  useEffect(() => {
+    if (!failed || config) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const again = () => {
+      clearTimeout(timer);
+      if (!document.hidden) {
+        tries.current += 1;
+        refresh();
+      }
+      timer = setTimeout(again, Math.min(60_000, 3_000 * 2 ** tries.current));
+    };
+    timer = setTimeout(again, 3_000);
+    const back = () => !document.hidden && again();
+    window.addEventListener("online", back);
+    document.addEventListener("visibilitychange", back);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("online", back);
+      document.removeEventListener("visibilitychange", back);
+    };
+  }, [failed, config, refresh]);
 
   // What is switched on may have changed since the page was opened.
   useEffect(() => {
@@ -245,6 +351,8 @@ export default function PublicAlet({ frame, inlineOnPhones, inApp }: { frame?: F
 
   const go = useCallback((view: View) => {
     if (view.name !== "privacy") fromFooter.current = false;
+    const counted = COUNTED[view.name];
+    if (counted) used(counted);
     const top = scrolling()?.scrollTop ?? 0;
     const id = nextId.current++;
     const from = placeOf(scroller.current?.contains(document.activeElement) ? document.activeElement : null);
@@ -261,33 +369,141 @@ export default function PublicAlet({ frame, inlineOnPhones, inApp }: { frame?: F
   const back = useCallback(() => {
     setProblem("");
     returnTo.current =
-      viewNow.name === "settings" ? settings.current : viewNow.name !== "privacy" ? null : draftNow.current.trim() ? input.current : fromFooter.current ? footerPrivacy.current : null;
+      viewNow.name === "menu" ? menu.current : viewNow.name === "settings" ? settings.current : viewNow.name !== "privacy" ? null : draftNow.current.trim() ? input.current : fromFooter.current ? footerPrivacy.current : null;
     if (viewNow.name === "request" || viewNow.name === "report") {
       const phase = (saved.current.get(sendingId(viewNow)) as { phase?: string } | undefined)?.phase;
-      if (!phase || phase === "editing" || phase === "review") announce(t.send.left);
+      if (!phase || phase === "editing" || phase === "review") announce(viewNow.name === "request" && viewNow.kind === "SALES" ? t.send.leftSales : t.send.left);
     }
     setStack((entries) => (entries.length > 1 ? entries.slice(0, -1) : entries));
   }, [viewNow, announce]);
 
-  const clear = useCallback(() => {
+  /** Puts everything in this tab back to the start, and ends its session. */
+  const wipe = useCallback(() => {
     // Waits for one still being started, so it is not left behind.
     const old = session.current;
     session.current = null;
     void old?.then((token) => token && aletApi.endSession(token)).catch(() => {});
+    uid.current = newKey();
+    written.current = "";
     saved.current = new Map();
     setStack([{ id: nextId.current++, view: { name: "welcome" }, scroll: 0 }]);
     setDraft("");
     setTurns([]);
+    setChats([]);
     setAbout(undefined);
     setUnseen(null);
     waiting.current = null;
     setProblem("");
+    // The colours stay: a window that turns white by itself is startling.
     setPrefs(PLAIN);
     setGeneration((n) => n + 1);
     setStatus(t.clear.done);
   }, []);
+  const clear = useCallback(() => {
+    clearHistory(person);
+    wipe();
+  }, [person, wipe]);
+
+  // What was asked before this page was opened.
+  useEffect(() => {
+    uid.current ||= newKey();
+    const past = readHistory(person).map((chat): Kept => {
+      const answers = new Map<string, unknown>();
+      const asked = chat.turns.map(({ answer, ...turn }): Turn => {
+        const id = nextId.current++;
+        answers.set(`answer:${id}`, answer);
+        return { ...turn, id, key: newKey() };
+      });
+      const views: View[] = [{ name: "welcome" }, { name: "answer" }];
+      return {
+        id: nextId.current++, uid: chat.uid, title: chat.title, at: chat.at, questions: asked.length,
+        stack: views.map((view) => ({ id: nextId.current++, view, scroll: 0 })), turns: asked, about: undefined, draft: "", saved: answers,
+      };
+    });
+    setChats((now) => [...now, ...past.filter((p) => !now.some((c) => c.uid === p.uid))]);
+    // "End and clear" in another tab is meant for every one of them.
+    return onHistoryCleared(wipe, person);
+  }, [person, wipe]);
+
+  // Written a moment after anything changes, and at once when the page closes.
+  const keep = useRef(() => {});
+  keep.current = () => {
+    const all = [toStore(uid.current, titleOf(stack, turns, saved.current), turns, saved.current), ...chats.map((c) => toStore(c.uid, c.title, c.turns, c.saved))];
+    const now = all.filter((c): c is StoredChat => c !== null);
+    const text = JSON.stringify(now);
+    if (text === written.current) return;
+    written.current = text;
+    saveHistory(now, person);
+  };
+  useEffect(() => {
+    const soon = setTimeout(() => keep.current(), 300);
+    return () => clearTimeout(soon);
+  });
+  useEffect(() => {
+    const leaving = () => keep.current();
+    window.addEventListener("pagehide", leaving);
+    return () => window.removeEventListener("pagehide", leaving);
+  }, []);
+
+  /** Puts the open conversation away, and opens an earlier one or a new one. */
+  const switchTo = useCallback(
+    (id: number | null) => {
+      const next = id === null ? null : chats.find((c) => c.id === id);
+      if (next === undefined) return;
+      const top = scrolling()?.scrollTop ?? 0;
+      const here = stack.map((entry, at) => (at === stack.length - 1 ? { ...entry, scroll: top } : entry)).filter((entry) => !ASIDE.includes(entry.view.name));
+      const title = titleOf(stack, turns, saved.current);
+      if (title) {
+        const left: Kept = { id: nextId.current++, uid: uid.current, title, at: turns[turns.length - 1]?.at ?? Date.now(), questions: turns.length, stack: here, turns, about, draft, saved: saved.current };
+        setChats((all) => [left, ...all.filter((c) => c.id !== id)].slice(0, MAX_CHATS));
+      } else if (next) setChats((all) => all.filter((c) => c.id !== id));
+      // The guest session goes on: it says nothing about any conversation.
+      saved.current = next?.saved ?? new Map();
+      uid.current = next?.uid ?? newKey();
+      setStack(next?.stack ?? [{ id: nextId.current++, view: { name: "welcome" }, scroll: 0 }]);
+      setTurns(next?.turns ?? []);
+      setAbout(next?.about);
+      // Words typed before anything was asked belong to the new conversation.
+      setDraft(next ? next.draft : title ? "" : draft);
+      setUnseen(null);
+      setProblem("");
+      waiting.current = null;
+      fromFooter.current = false;
+      setGeneration((n) => n + 1);
+      announce(next ? t.menu.opened(next.title) : t.menu.started);
+    },
+    [chats, stack, turns, about, draft, scrolling, announce]
+  );
+  const newChat = useCallback(() => switchTo(null), [switchTo]);
+  const chatTitle = titleOf(stack, turns, saved.current);
 
   const close = useCallback(() => setOpen(false), []);
+  const counted = useRef(false);
+  useEffect(() => {
+    if (open !== counted.current) used(open ? "widget_open" : "widget_close");
+    counted.current = open;
+  }, [open]);
+
+  // Said as soon as it happens, not only when something fails.
+  const [offline, setOffline] = useState(false);
+  useEffect(() => {
+    const gone = () => {
+      setOffline(true);
+      announce(t.offline);
+    };
+    const here = () => {
+      setOffline(false);
+      announce(t.restored);
+      refresh();
+    };
+    setOffline(navigator.onLine === false);
+    window.addEventListener("offline", gone);
+    window.addEventListener("online", here);
+    return () => {
+      window.removeEventListener("offline", gone);
+      window.removeEventListener("online", here);
+    };
+  }, [announce, refresh]);
 
   // Focus: into the panel on opening, to the heading of each new screen, and
   // back to the launcher on closing. A screen that is still loading has no
@@ -327,18 +543,27 @@ export default function PublicAlet({ frame, inlineOnPhones, inApp }: { frame?: F
   scrollNow.current = current.scroll;
 
   const ask = useCallback(
-    (question: string, guide?: Turn["guide"], earlier?: string) => {
+    (question: string, guide?: Turn["guide"], earlier?: string, spoken?: boolean) => {
+      stopReading();
       // A second press while the same question is being answered adds nothing.
       if (waiting.current?.question === question && waiting.current.guide?.key === guide?.key) return;
-      const turn = { id: nextId.current++, question, guide, key: newKey() };
+      used("question_sent");
+      const turn = { id: nextId.current++, question, guide, key: newKey(), at: Date.now(), spoken };
       waiting.current = turn;
       // Asked again in the same words, a question follows what it followed before.
       setTurns((all) => {
         const last = all[all.length - 1];
         const asked = all.filter((x) => !smallTalk(x.question));
+        const before = asked[asked.length - 1];
+        // "Can I have two of them?" says little by itself, so what it followed goes with it.
+        const said = before?.earlier && followsOn(before.question) ? `${before.earlier} ${before.question}`.slice(-MAX_QUESTION) : before?.question;
         const written = last && (saved.current.get(`answer:${last.id}`) as { type?: string; text?: string } | undefined);
         const draft = last?.question === question ? last.draft : written?.type === "HELP" ? written.text : undefined;
-        return [...all, { ...turn, draft, earlier: earlier ?? (last?.question === question ? last.earlier : asked[asked.length - 1]?.question) }];
+        const next = { ...turn, draft, earlier: earlier ?? (last?.question === question ? last.earlier : said) };
+        // The same question again, when nothing came back the first time: it takes
+        // that one's place and its key, so it is never answered or counted twice.
+        if (last && last.question === question && last.guide?.key === guide?.key && !saved.current.has(`answer:${last.id}`)) return [...all.slice(0, -1), { ...next, key: last.key }];
+        return [...all, next];
       });
       setAbout(undefined);
       setUnseen(null);
@@ -367,6 +592,9 @@ export default function PublicAlet({ frame, inlineOnPhones, inApp }: { frame?: F
     (turn: Turn) => {
       if (waiting.current?.id === turn.id) waiting.current = null;
       setTurns((all) => all.filter((x) => x.id !== turn.id));
+      // So that nobody goes on writing, or paying for, an answer that is not wanted.
+      void session.current?.then((token) => token && aletApi.stopAnswer(token, turn.key)).catch(() => undefined);
+      used("answer_stopped");
       if (turns.length === 1) back();
       else input.current?.focus();
     },
@@ -376,7 +604,9 @@ export default function PublicAlet({ frame, inlineOnPhones, inApp }: { frame?: F
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (event.key === "Escape") {
       event.stopPropagation();
-      close();
+      // From a report it goes back to the answer, not out of the chat.
+      if (viewNow.name === "report") back();
+      else close();
       return;
     }
     // Keep Tab inside only while this is a true full-screen dialog.
@@ -398,44 +628,90 @@ export default function PublicAlet({ frame, inlineOnPhones, inApp }: { frame?: F
   };
 
   const max = config?.aiAnswers ? MAX_QUESTION : MAX_QUERY;
-  const submit = (event?: FormEvent) => {
+  const submit = (event?: FormEvent, said?: string) => {
     event?.preventDefault();
-    const query = draft.replace(/\s+/g, " ").trim();
+    if (said === undefined && ear.current) hush();
+    const typed = (said ?? draft).replace(HIDDEN, " ");
+    const query = typed.replace(/\s+/g, " ").trim();
     const refuse = (message: string) => {
       setProblem(message);
       input.current?.focus();
     };
     if (query.length < 2) return refuse(t.composer.tooShort);
     // As typed: joining the lines would hide a pasted email.
-    if (looksLikeSecret(draft)) return refuse(t.composer.secret);
+    if (looksLikeSecret(typed)) {
+      used("question_blocked");
+      return refuse(t.composer.secret);
+    }
     if (query.length > max) return refuse(t.composer.tooLong(max));
-    if (config?.aiAnswers) return ask(query, about);
+    if (config?.aiAnswers) return ask(query, about, undefined, said !== undefined);
     if (viewNow.name === "results" && viewNow.query === query) return; // already showing
     // The words stay in the box, so nothing is lost if the search fails.
     go({ name: "results", query });
   };
 
+  // Speaking instead of typing. The words go through the same checks.
+  const [voice, setVoice] = useState<"off" | "asking" | "listening">("off");
+  const agreed = useRef(false);
+  const mic = useRef<HTMLButtonElement>(null);
+  const ear = useRef<Listening | null>(null);
+  const hush = useCallback(() => {
+    ear.current?.cancel();
+    ear.current = null;
+    setVoice("off");
+    stopReading();
+  }, []);
+  // Never listening or talking behind a closed window or in another conversation.
+  useEffect(() => hush, [open, generation, hush]);
+  const submitNow = useRef(submit);
+  submitNow.current = submit;
+  const speak = () => {
+    setProblem("");
+    if (voice === "listening") return ear.current?.finish();
+    stopReading();
+    // While the button is pressed, or the browser would not let it play later.
+    if (config?.clearVoice) readyVoice();
+    if (!agreed.current) return setVoice(voice === "asking" ? "off" : "asking");
+    try {
+      ear.current = listen(setDraft, (words, wrong) => {
+        ear.current = null;
+        setVoice("off");
+        if (wrong) setProblem(wrong);
+        else if (words) submitNow.current(undefined, words);
+      });
+      setVoice("listening");
+      used("voice_used");
+    } catch {
+      setVoice("off");
+      setProblem(t.voice.failed);
+    }
+  };
+
   const ctx: ViewContext | null = useMemo(
     () =>
       config && {
-        config, framed, inApp: Boolean(inApp), writes: Boolean(inApp && config.aiAnswers && config.writingHelp), go, back, announce, clear, setSent, prefs, setPrefs, saved: saved.current, token, forget, focusComposer, close,
+        config, framed, inApp: Boolean(inApp), writes: Boolean(inApp && config.aiAnswers && config.writingHelp), go, back, announce, clear, chats, chatTitle, newChat, openChat: switchTo, setSent, prefs, setPrefs, saved: saved.current, token, forget, focusComposer, close,
         turns, ask, askAbout, answered, stop, restore, refresh,
       },
     // `generation` is here because clearing replaces `saved.current`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [config, framed, inApp, go, back, announce, clear, prefs, generation, token, forget, focusComposer, close, turns, ask, askAbout, answered, stop, restore, refresh]
+    [config, framed, inApp, go, back, announce, clear, chats, chatTitle, newChat, switchTo, prefs, generation, token, forget, focusComposer, close, turns, ask, askAbout, answered, stop, restore, refresh]
   );
 
-  // Not when it is switched off: only when it should be here and is not.
-  if (failed && !config) return framed ? null : <HelpLink />;
+  // Not when it is switched off: only when it should be here and is not. The
+  // mail app has its own Help.
+  if (failed && !config) return framed || inApp ? null : <HelpLink />;
   if (!config?.enabled || !ctx) return null;
 
   const plainName = config.name.replace("™", "");
   // Two screens name themselves in the header; the rest say what they are for.
-  const [heading, under] = t.header[current.view.name as keyof typeof t.header] ?? ["", ""];
+  const { view: at } = current;
+  const { title: heading, under, phone } =
+    (at.name === "request" ? (t.header[`request:${at.kind}:${at.category}`] ?? t.header[`request:${at.kind}`]) : t.header[at.name === "guide" && at.problem ? "guide:problem" : at.name]) ?? {};
+  const below = (sheet && phone) || under;
   const left = max - draft.length;
 
-  const classes = [s.root, sheet && s.sheet, framed && s.framed, inlineOnPhones && sheet && s.inline, inApp && s.inApp, prefs.roomy && s.roomy, prefs.large && s.large, prefs.reduceMotion && s.still];
+  const classes = [s.root, sheet && s.sheet, framed && s.framed, inlineOnPhones && sheet && s.inline, inApp && s.inApp, prefs.roomy && s.roomy, prefs.large && s.large, prefs.reduceMotion && s.still, dark && s.night];
   const privacyLink = (
     <button
       ref={footerPrivacy}
@@ -476,17 +752,28 @@ export default function PublicAlet({ frame, inlineOnPhones, inApp }: { frame?: F
           onKeyDown={onKeyDown}
         >
           <div className={s.header}>
-            {stack.length > 1 && (
-              <button type="button" className={s.icon} onClick={back} aria-label={t.back}>
-                <ArrowLeft size={22} aria-hidden />
-              </button>
-            )}
             {/* eslint-disable-next-line @next/next/no-img-element -- as above */}
             <img src="/zoiko-icon.png" alt="" />
             <div className={s.brand}>
               <h2 className={heading ? s.long : undefined}>{heading || t.title(config.name)}</h2>
-              <p>{(!sent && under) || (config.aiAnswers ? t.subtitleAi : t.subtitle)}</p>
+              <p>{(!sent && below) || (config.aiAnswers ? t.subtitleAi : t.subtitle)}</p>
             </div>
+            <nav className={s.bar} aria-label={t.menu.bar}>
+              <button
+                ref={menu}
+                type="button"
+                className={s.icon}
+                aria-label={t.menu.open}
+                title={t.menu.open}
+                aria-expanded={current.view.name === "menu"}
+                onClick={() => (current.view.name === "menu" ? back() : go({ name: "menu" }))}
+              >
+                <Menu size={22} aria-hidden />
+              </button>
+              <button type="button" className={s.icon} aria-label={dark ? t.menu.light : t.menu.dark} title={dark ? t.menu.light : t.menu.dark} onClick={switchTheme}>
+                {dark ? <Sun size={20} aria-hidden /> : <Moon size={20} aria-hidden />}
+              </button>
+            </nav>
             {!sheet && (
               <button type="button" className={s.icon} onClick={close} aria-label={t.minimize}>
                 <Minus size={22} aria-hidden />
@@ -503,7 +790,21 @@ export default function PublicAlet({ frame, inlineOnPhones, inApp }: { frame?: F
             </button>
           </div>
 
-          <div ref={scroller} className={s.scroll} tabIndex={-1} role="group" aria-label={t.content}>
+          {/* Under the header, which always keeps the logo and the name. */}
+          {stack.length > 1 && (
+            <div className={s.crumb}>
+              <button type="button" onClick={back}>
+                <ArrowLeft size={18} aria-hidden /> {t.back}
+              </button>
+            </div>
+          )}
+
+          {offline && (
+            <p className={s.offline} data-offline>
+              {t.offline}
+            </p>
+          )}
+          <div ref={scroller} className={s.scroll} data-alet-scroll tabIndex={-1} role="group" aria-label={t.content}>
             <CurrentView key={`${generation}:${current.id}`} view={current.view} ctx={ctx} />
           </div>
 
@@ -529,6 +830,41 @@ export default function PublicAlet({ frame, inlineOnPhones, inApp }: { frame?: F
                 </button>
               </p>
             )}
+            {voice === "asking" && (
+              <div className={s.voice} role="group" aria-labelledby="alet-voice">
+                <p id="alet-voice">
+                  <strong>{t.voice.title}</strong>
+                </p>
+                <p>
+                  {t.voice.notice} {config.clearVoice ? "" : `${t.voice.browserReads} `}{t.voice.after}
+                </p>
+                <div className={s.row}>
+                  <button
+                    type="button"
+                    autoFocus
+                    className={`${s.button} ${s.primary}`}
+                    onClick={() => {
+                      agreed.current = true;
+                      mic.current?.focus();
+                      speak();
+                    }}
+                  >
+                    {t.voice.start}
+                  </button>
+                  <button
+                    type="button"
+                    className={s.button}
+                    onClick={() => {
+                      setVoice("off");
+                      mic.current?.focus();
+                    }}
+                  >
+                    {t.voice.notNow}
+                  </button>
+                </div>
+              </div>
+            )}
+            {voice === "listening" && <p className={s.listening}>{t.voice.listening}</p>}
             <form onSubmit={submit} role="search" noValidate className={problem ? s.wrong : undefined}>
               <textarea
                 ref={input}
@@ -540,6 +876,8 @@ export default function PublicAlet({ frame, inlineOnPhones, inApp }: { frame?: F
                 placeholder={!config.aiAnswers ? t.composer.placeholder : turns.length ? t.composer.followUp : t.composer.askPlaceholder}
                 value={draft}
                 onChange={(e) => {
+                  // Typing instead of speaking: what is heard must not replace it.
+                  if (ear.current) hush();
                   setDraft(e.target.value);
                   // Said at once, not only when it is about to be sent.
                   const secret = looksLikeSecret(e.target.value) ? t.composer.secret : "";
@@ -554,9 +892,22 @@ export default function PublicAlet({ frame, inlineOnPhones, inApp }: { frame?: F
                 aria-invalid={problem ? true : undefined}
                 aria-describedby={[problem && "alet-problem", about && "alet-about", left < 100 && "alet-left", "alet-safety"].filter(Boolean).join(" ")}
               />
-              {draft && (
+              {draft && voice !== "listening" && (
                 <button type="button" className={`${s.icon} ${s.clear}`} onClick={focusComposer} aria-label={t.composer.clear}>
                   <X size={18} aria-hidden />
+                </button>
+              )}
+              {config.voice && canListen() && (
+                <button
+                  ref={mic}
+                  type="button"
+                  className={`${s.icon} ${s.mic}`}
+                  aria-label={voice === "listening" ? t.voice.finish : t.voice.speak}
+                  title={voice === "listening" ? t.voice.finish : t.voice.speak}
+                  data-on={voice === "listening" || undefined}
+                  onClick={speak}
+                >
+                  {voice === "listening" ? <Square size={18} aria-hidden /> : <Mic size={20} aria-hidden />}
                 </button>
               )}
               <button type="submit" className={s.send} aria-label={config.aiAnswers ? t.composer.ask : t.composer.submit}>

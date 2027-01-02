@@ -50,7 +50,10 @@ function framePolicy() {
 
 /** ALET_EMBED_ORIGINS=https://www.example.com,https://example.com */
 function embedOrigins() {
-  return (process.env.ALET_EMBED_ORIGINS ?? "")
+  // On your own computer the website may run on any port: it moves to another
+  // one when its own is taken, and the chat would then be missing from it.
+  const here = process.env.NODE_ENV !== "production" ? ["http://localhost:*", "http://127.0.0.1:*"] : [];
+  const listed = (process.env.ALET_EMBED_ORIGINS ?? "")
     .split(",")
     .map((value) => value.trim())
     .filter(Boolean)
@@ -62,6 +65,7 @@ function embedOrigins() {
       }
       return url.origin;
     });
+  return [...here, ...listed];
 }
 
 export default nextConfig;
